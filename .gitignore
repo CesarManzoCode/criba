@@ -1,0 +1,8 @@
+/vault/private/
+/AGENTS.md
+/CLAUDE.md
+/.claude/
+/data/
+/out/
+__pycache__/
+*.pyc
