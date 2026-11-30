@@ -17,7 +17,7 @@ make accept                                  # todos los criterios sin red, con 
 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
-| K0 | Fundación: contrato, investigación, plan | cerrada |
+| K0 | Fundación: contrato, investigación, plan | terminada |
 | K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | pendiente |
 | K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | pendiente |
 

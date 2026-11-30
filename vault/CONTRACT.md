@@ -34,6 +34,7 @@ Todo, salvo la descarga, corre sin red, sin sudo y en menos de 1 GiB de memoria 
 | --- | --- | --- |
 | `download --since ISO --until ISO --out DIR [--repo OWNER/NAME]...` | red y `GITHUB_TOKEN` | instantánea completa en `DIR` |
 | `freeze --from DIR --out DIR` | instantánea | instantánea reducida (§5.4) |
+| `parse-log --lang go\|exunit --variant V [--partition N] FILE` | un log (`.log` o `.log.xz`) | registros de §7 `results` en JSONL por stdout, en orden de aparición |
 | `normalize --snapshot DIR --out DIR` | instantánea | modelo normalizado (§7) |
 | `detect --normalized DIR --out FILE` | modelo | `flaky-report.json` |
 | `select --normalized DIR --out FILE` | modelo | `selections.jsonl` |
@@ -42,7 +43,7 @@ Todo, salvo la descarga, corre sin red, sin sudo y en menos de 1 GiB de memoria 
 | `run --snapshot DIR --out DIR` | instantánea | todo lo anterior en `DIR` más `flaky-report.md` y `replay-report.md` |
 
 - Códigos de salida: 0 éxito; 1 error; 2 uso incorrecto; **77** si `download` no tiene token (`GITHUB_TOKEN` ausente o vacío) o no tiene red (falla la conexión a `https://api.github.com/rate_limit` antes de descargar nada).
-- Sin `--repo`, `download` usa los dos repositorios de `criba.toml`.
+- Sin `--repo`, `download` usa los dos repositorios de `criba.toml`. Descargar en un `DIR` existente añade objetos y la entrada del repositorio al manifiesto; así una instantánea puede tener una ventana distinta por repositorio.
 - `run` escribe en `DIR`: `normalized/`, `flaky-report.json`, `selections.jsonl`, `replay-report.json`, `cost-report.json`, `flaky-report.md`, `replay-report.md`.
 - Determinismo: toda salida JSON se escribe con `sort_keys=True`, `ensure_ascii=False`, separadores fijos y salto de línea final; listas en orden definido; ninguna salida contiene la hora de ejecución, rutas absolutas ni datos del entorno. Dos corridas sobre la misma instantánea producen bytes idénticos.
 
@@ -87,7 +88,7 @@ DIR/objects/<owner>__<name>/changes/<tested_sha>.json        # archivos cambiado
 DIR/objects/<owner>__<name>/tree/<ref_sha>.json              # índice del árbol de referencia
 ```
 
-`manifest.json`: `{"format": "criba-snapshot/1", "window": {"since", "until"}, "repos": [...], "objects": [{"key", "kind", "repo", "path", "sha256", "bytes", "source", "slim"}], "last_download": {"new": N, "present": M}}`. `key` es la ruta relativa; `sha256` y `bytes` son los del archivo guardado; `source` es la URL de la API; `slim` es `true` solo en logs reducidos, que además llevan `source_sha256` del log completo. Los objetos son inmutables: una segunda descarga de la misma ventana no vuelve a pedir ningún objeto cuya `key` ya está en el manifiesto y deja `last_download.new == 0`. Los listados de ejecuciones se vuelven a pedir siempre (no son objetos).
+`manifest.json`: `{"format": "criba-snapshot/1", "repos": [{"name", "since", "until", "ref_sha"}], "objects": [{"key", "kind", "repo", "path", "sha256", "bytes", "source", "slim"}], "last_download": {"new": N, "present": M}}`. `key` es la ruta relativa; `kind` es `run`, `jobs`, `log`, `changes` o `tree` según la carpeta; `sha256` y `bytes` son los del archivo guardado; `source` es la URL de la API; `slim` es `true` solo en logs reducidos, que además llevan `source_sha256` del log completo. Los objetos son inmutables: una segunda descarga de la misma ventana no vuelve a pedir ningún objeto cuya `key` ya está en el manifiesto y deja `last_download.new == 0`. Los listados de ejecuciones se vuelven a pedir siempre (no son objetos).
 
 ### 5.3 Índice del árbol de referencia [diseño]
 
@@ -118,6 +119,7 @@ Tamaño máximo en disco de `snapshots/real/`: 30 MiB.
 - `results.jsonl`: `repo, run_id, run_attempt, job_id, variant, partition, tested_sha, unit, name, subtest, result (pass|fail|skip), duration_ms (int o null), retry_attempt (1|2), inferred (bool), log_line (int, 1-based sobre el log guardado)`. Orden: `repo, run_id, run_attempt, job_id, log_line, name`.
 - `changes.jsonl`: `repo, tested_sha, head_sha, base_sha, event, t, run_ids, files, files_truncated`. Orden: `t, repo, tested_sha`.
 - `tree.json`: índices de referencia por repo (§5.3).
+- `snapshot.json`: `{"manifest_sha256"}`, el SHA-256 de `manifest.json` de la instantánea de entrada; los informes lo copian como `snapshot_sha256`.
 
 Un **job utilizable** es uno sin `carried_over`, `cancelled`, `no_log`, `no_test_results`, `truncated` ni `mass_failure`. Solo sus resultados cuentan como observación.
 
@@ -198,19 +200,20 @@ Para el cambio `c` con instante `t`, con datos **solo** de: sus archivos cambiad
 
 ## 15. Datos fijos [diseño]
 
+- `fixtures/<lang>/fixtures.json`: por job, `repo`, `job_name`, `variant` y `partition`.
 - `fixtures/go/<job_id>.log.xz`: logs reales completos de los jobs de auth 133354826021 (OrioleDB, fallas con subpruebas), 125959204220 (Multigres, falla), 138410421703 (OrioleDB, todo pasa) y 138410422301 (Postgres, falla antes de las pruebas). Dorado: `fixtures/go/<job_id>.golden.jsonl`, un registro por línea con `name, subtest, variant, result, duration_ms, unit`, en orden de aparición.
 - `fixtures/exunit/<job_id>.log.xz`: logs reales de realtime 141613741501 (reintento que pasa), 135988439684 (reintento que falla), 140462596528 (reintento inconcluso) y uno sin fallas de la misma ejecución que 141613741501. Dorado con `name, subtest, variant, partition, result, retry_attempt, inferred, unit`.
 - Los dorados no se generan con el parser de criba: se escriben con una extracción independiente de una sola vez (comandos `grep`/`sed` documentados en `fixtures/README.md`) y se revisan contra el log.
-- `fixtures/synthetic/`: historial sintético en formato `criba-snapshot/1`, generado por `fixtures/synthetic/generate.py` (determinista, sin azar) con logs en formato Go y ExUnit reales. Siembra, en ambos repos: intermitentes por `same_commit`, por `rerun_pass` y por `retry_pass`; fallas deterministas (fallan siempre en todas las variantes); fallas solo de una variante (fallan siempre en ella y pasan en las demás); un job cancelado y un job con falla masiva cuyas fallas no deben contar. `fixtures/synthetic/seeded.json` lista el conjunto exacto de identidades intermitentes sembradas y las demás categorías.
+- `fixtures/synthetic/snapshot/`: historial sintético en formato `criba-snapshot/1` con los nombres de repositorio y de job de `criba.toml`, generado por `fixtures/synthetic/generate.py` (determinista, sin azar) con logs en formato Go y ExUnit reales. Siembra, en ambos repos: intermitentes por `same_commit`, por `rerun_pass` y por `retry_pass`; fallas deterministas (fallan siempre en todas las variantes); fallas solo de una variante (fallan siempre en ella y pasan en las demás); un job cancelado y un job con falla masiva cuyas fallas no deben contar. `fixtures/synthetic/seeded.json` lista el conjunto exacto de identidades intermitentes sembradas y las demás categorías.
 
 ## 16. Verificación de criterios [diseño]
 
 | Criterio | Script (`verify/`) | Pasa si |
 | --- | --- | --- |
 | C1, C2 | (red) lo decide el checker de K1 corriendo `download` dos veces sobre la ejecución más reciente de cada repo | 0 y manifiesto completo; segunda vez `new == 0`; sin token o sin red, 77 |
-| C3 | `compare_golden.py go` | 0 si coincide exacto, 1 si no |
-| C4 | `compare_golden.py exunit` | ídem |
-| C5 | `check_seeded.py` | conjunto marcado = sembrado |
+| C3 | `compare_golden.py go [DIR]` (por defecto `fixtures/go`; corre `criba parse-log` por cada log con los metadatos de `DIR/fixtures.json`) | 0 si coincide exacto, 1 si no |
+| C4 | `compare_golden.py exunit [DIR]` | ídem |
+| C5 | `check_seeded.py [DIR]` (por defecto `fixtures/synthetic`; corre `normalize` y `detect` sobre `DIR/snapshot`) | conjunto marcado = sembrado en `DIR/seeded.json` |
 | C6 | `validate_schema.py <esquema> <json>` con `jsonschema_lite.py` (subconjunto de JSON Schema 2020-12: `type`, `properties`, `required`, `items`, `enum`, `const`, `minimum`, `minItems`, `pattern`, `additionalProperties`) | 0 |
 | C7 | `check_evidence.py <normalized> <flaky-report>` | 0 evidencias falsas y 0 marcadas sin evidencia |
 | C8 | `make accept` corre `criba run` sobre `snapshots/real` y valida los dos informes | 0 |
@@ -219,7 +222,7 @@ Para el cambio `c` con instante `t`, con datos **solo** de: sus archivos cambiad
 | C11 | `check_no_leak.py <snapshot>` | selecciones idénticas al truncar en 3 instantes (cuartiles de `t`) |
 | C12 | `recompute_cost.py <normalized> <flaky-report> <cost-report>` | coincide exacto |
 | C13 | `check_offline.py <snapshot>` | dos corridas de `criba run` bajo `unshare -cn` dan los mismos SHA-256; 77 si `unshare -cn true` falla |
-| C14 | `make accept` | imprime `PASS`/`FAIL`/`SKIP` por criterio C3–C13 y luego C14 con el pico de memoria |
+| C14 | `make accept` | imprime una línea por criterio, `PASS C<n>`, `FAIL C<n>: <motivo>` o `SKIP C<n>: 77`, para C3–C13 y luego C14 con el pico de memoria; sale con 0 solo si no hay `FAIL` |
 
 `make accept` corre `/usr/bin/time -v -o out/accept.time python3 verify/accept.py` y después `python3 verify/peak_rss.py out/accept.time 1048576`, que lee `Maximum resident set size (kbytes)` y pasa si es ≤ 1048576 KiB (1 GiB). C15 no es mecánico y no entra en el pasa/falla.
 
