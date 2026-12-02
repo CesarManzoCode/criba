@@ -9,6 +9,7 @@ Es local, gratuito y de código abierto: Python 3.12+ con solo la biblioteca est
 ```sh
 make check                                   # compila y corre las pruebas
 GITHUB_TOKEN=... python3 -m criba download --since 2026-11-23T00:00:00Z --until 2026-11-30T00:00:00Z --out data/snap
+python3 -m criba freeze --from data/snap --out data/slim   # instantánea reducida, sin red
 python3 -m criba run --snapshot snapshots/real --out out/real   # sin red
 make accept                                  # todos los criterios sin red, con pico de memoria
 ```

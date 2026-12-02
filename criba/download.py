@@ -1,19 +1,27 @@
-"""Download of runs, attempts, job lists and test-job logs (CONTRACT §5.1).
+"""Download of runs, attempts, job lists, test-job logs, changed files and
+the reference tree (CONTRACT §5.1).
 
-Changed files and the reference tree (§5.1 points 4 and 5) are added on top
-of `download_repo` by a later step; this module only stores the run side.
+Each change of the window is the tested commit of a test job (§6), read from
+its log by `criba.checkout`; its changed files are stored once as
+`changes/<tested_sha>.json`. The reference tree is indexed on the fly from
+the tarball (§5.3); the tarball itself is not kept.
 """
 
 import sys
+import tarfile
 from datetime import datetime, timedelta, timezone
 
 from criba import snapshot as snap
+from criba.checkout import tested_change
 from criba.config import RepoConfig
 from criba.github import Client, GitHubError, api_url
+from criba.tree import build_index
 
 # The API answers at most this many results to a filtered search (§5.1).
 SEARCH_CAP = 1000
 PER_PAGE = 100
+# The compare and commit endpoints list at most this many files (§5.1).
+FILES_CAP = 300
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -94,6 +102,48 @@ def is_executed(job: dict) -> bool:
     return job.get("status") == "completed" and job.get("conclusion") != "skipped" and bool(job.get("started_at"))
 
 
+def reference_commit(client: Client, repo: RepoConfig, since: datetime) -> tuple[str, str]:
+    """`(sha, committed_at)` of the last default-branch commit before `since`."""
+    info = client.get_json(api_url(f"/repos/{repo.name}"))
+    branch = info.get("default_branch")
+    if not branch:
+        raise GitHubError(f"{repo.name}: no default_branch")
+    url = api_url(f"/repos/{repo.name}/commits", {"sha": branch, "until": format_time(since), "per_page": 1})
+    commits = client.get_json(url)
+    if not isinstance(commits, list) or not commits:
+        raise GitHubError(f"{url}: no commit before {format_time(since)}")
+    commit = commits[0]
+    return commit["sha"], commit["commit"]["committer"]["date"]
+
+
+def changes_url(repo: RepoConfig, change: dict) -> str:
+    """`compare base...head` for a pull request, `commits/{sha}` otherwise."""
+    if change["base_sha"]:
+        return api_url(f"/repos/{repo.name}/compare/{change['base_sha']}...{change['head_sha']}")
+    return api_url(f"/repos/{repo.name}/commits/{change['tested_sha']}")
+
+
+def changes_object(change: dict, data: dict) -> dict:
+    """Stored form of a change: the commits of §6 plus its files, sorted by
+    path, and `files_truncated` when the API list reached its cap."""
+    files = [
+        {
+            "filename": f["filename"],
+            "previous_filename": f.get("previous_filename"),
+            "status": f.get("status"),
+        }
+        for f in data.get("files") or []
+    ]
+    files.sort(key=lambda f: f["filename"])
+    return {
+        "base_sha": change["base_sha"],
+        "files": files,
+        "files_truncated": len(files) >= FILES_CAP,
+        "head_sha": change["head_sha"],
+        "tested_sha": change["tested_sha"],
+    }
+
+
 class _Fetcher:
     """Stores objects that are not in the snapshot yet and reads back the
     ones that are, counting `new` and `present` through the snapshot."""
@@ -103,6 +153,7 @@ class _Fetcher:
         self.snapshot = snapshot
         self.repo = repo
         self.err = err
+        self._changes_seen: set[str] = set()
 
     def json_object(self, key: str, url: str, fetch) -> dict:
         if self.snapshot.has(key):
@@ -112,17 +163,50 @@ class _Fetcher:
         self.snapshot.put_json(key, self.repo.name, url, obj)
         return obj
 
-    def log(self, job: dict) -> None:
+    def log(self, job: dict) -> bytes | None:
+        """The job's log text, stored if new; None if GitHub lost it."""
         key = snap.log_key(self.repo.slug, job["id"])
         if self.snapshot.has(key):
             self.snapshot.mark_present(key)
-            return
+            return self.snapshot.read_log(key)
         url = api_url(f"/repos/{self.repo.name}/actions/jobs/{job['id']}/logs")
         text = self.client.get_log(url)
         if text is None:
             print(f"criba: {self.repo.name}: log of job {job['id']} is gone", file=self.err)
-            return
+            return None
         self.snapshot.put_log(key, self.repo.name, url, text)
+        return text
+
+    def changes(self, change: dict) -> None:
+        """Changed files of a change, once per `tested_sha` and session."""
+        key = snap.changes_key(self.repo.slug, change["tested_sha"])
+        if key in self._changes_seen:
+            return
+        self._changes_seen.add(key)
+        if self.snapshot.has(key):
+            self.snapshot.mark_present(key)
+            return
+        url = changes_url(self.repo, change)
+        data = self.client.get_json_or_none(url)
+        if data is None:
+            print(f"criba: {self.repo.name}: changed files of {change['tested_sha']} are gone", file=self.err)
+            return
+        self.snapshot.put_json(key, self.repo.name, url, changes_object(change, data))
+
+    def tree(self, ref_sha: str, committed_at: str) -> None:
+        key = snap.tree_key(self.repo.slug, ref_sha)
+        if self.snapshot.has(key):
+            self.snapshot.mark_present(key)
+            return
+        url = api_url(f"/repos/{self.repo.name}/tarball/{ref_sha}")
+        tarball = self.client.get_redirected(url)
+        if tarball is None:
+            raise GitHubError(f"GET {url}: tarball not found")
+        try:
+            index = build_index(tarball, ref_sha, committed_at, self.repo.go_module)
+        except (tarfile.TarError, EOFError) as e:
+            raise GitHubError(f"GET {url}: unreadable tarball: {e}") from e
+        self.snapshot.put_json(key, self.repo.name, url, index)
 
 
 def _get_jobs(client: Client, url: str) -> dict:
@@ -143,12 +227,12 @@ def download_repo(
     The manifest is saved after each run so an interrupted download keeps
     what it stored.
     """
-    previous = snapshot.repos.get(repo.name, {})
-    since_s, until_s = format_time(since), format_time(until)
-    same_window = previous.get("since") == since_s and previous.get("until") == until_s
-    snapshot.set_repo(repo.name, since_s, until_s, previous.get("ref_sha") if same_window else None)
-
     fetch = _Fetcher(client, snapshot, repo, err)
+    ref_sha, committed_at = reference_commit(client, repo, since)
+    fetch.tree(ref_sha, committed_at)
+    snapshot.set_repo(repo.name, format_time(since), format_time(until), ref_sha)
+    snapshot.save()
+
     base = f"/repos/{repo.name}/actions/runs"
     for run in list_runs(client, repo, since, until):
         if run.get("status") != "completed":
@@ -165,12 +249,15 @@ def download_repo(
                 api_url(f"{base}/{run_id}/attempts/{n}/jobs", {"per_page": PER_PAGE}),
                 lambda url: _get_jobs(client, url),
             )
+            head_sha = attempt.get("head_sha") or run.get("head_sha")
             for job in sorted(jobs["jobs"], key=lambda j: j["id"]):
                 if repo.match_job(job.get("name") or "") is None:
                     continue  # kept in the job list only
                 if not is_executed(job) or is_carried_over(job, attempt):
                     continue
-                fetch.log(job)
+                change = tested_change(fetch.log(job), head_sha)
+                if change["tested_sha"]:
+                    fetch.changes(change)
         snapshot.save()
 
 

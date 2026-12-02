@@ -8,6 +8,8 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Contrato del producto (`vault/CONTRACT.md`): instantánea `criba-snapshot/1`, parsers de Go y ExUnit, identidad de prueba con variante de base de datos, detección de intermitencia por inversión en el mismo commit, selección estructural con co-falla, reproducción temporal sin datos futuros y costo de la intermitencia.
 - Fuentes con revisión fijada (`vault/RESEARCH.md`).
 - Comando de chequeo `make check` y CI que lo corre.
+- `download` guarda, además de ejecuciones, jobs y logs, los archivos cambiados de cada commit probado (`changes/<tested_sha>.json`, leído de las líneas de `actions/checkout` del log) y el índice del árbol de referencia (`tree/<ref_sha>.json`, derivado del tarball sin guardarlo).
+- Comando `freeze`: copia una instantánea reduciendo cada log a las líneas que leen los parsers, byte a byte y en orden.
 
 ### Decisiones
 - Python con solo la biblioteca estándar.

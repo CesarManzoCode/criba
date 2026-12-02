@@ -5,12 +5,14 @@ implemented yet), 77 when `download` has no token or no network.
 """
 
 import argparse
+import lzma
 import os
 import sys
 
 from criba import snapshot as snap
 from criba.config import ConfigError, load_config
 from criba.download import download, parse_time
+from criba.freeze import freeze
 from criba.github import Client, GitHubError, NetworkError
 
 EXIT_OK = 0
@@ -111,6 +113,17 @@ def _cmd_download(args, env, transport, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_freeze(args, stdout, stderr) -> int:
+    try:
+        manifest = freeze(args.source, args.out)
+    except (snap.SnapshotError, OSError, lzma.LZMAError) as e:
+        print(f"criba: freeze: {e}", file=stderr)
+        return EXIT_ERROR
+    slim = sum(1 for o in manifest["objects"] if o["slim"])
+    stdout.write(snap.dumps_json({"objects": len(manifest["objects"]), "slim": slim}))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -123,5 +136,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return e.code if isinstance(e.code, int) else EXIT_USAGE
     if args.command == "download":
         return _cmd_download(args, env, transport, stdout, stderr)
+    if args.command == "freeze":
+        return _cmd_freeze(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE

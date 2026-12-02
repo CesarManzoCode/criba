@@ -191,10 +191,11 @@ class Client:
         """`GET /rate_limit`; raises NetworkError when there is no network."""
         return self.get_json(api_url("/rate_limit"))
 
-    def get_log(self, url: str) -> bytes | None:
-        """Text log of a job. GitHub answers 302 to a link that expires in a
-        minute; it is fetched at once and without `Authorization`.
-        Returns None if the log no longer exists (404/410)."""
+    def get_redirected(self, url: str) -> bytes | None:
+        """Body behind an API URL that answers 302 to a short-lived link
+        (job logs, tarballs). The link is fetched at once and without
+        `Authorization`. Returns None if the resource no longer exists
+        (404/410)."""
         resp = self.request(url)
         if resp.status == 200:
             return resp.body
@@ -209,5 +210,22 @@ class Client:
         if blob.status in (404, 410):
             return None
         if blob.status != 200:
-            raise GitHubError(f"GET log of {url}: HTTP {blob.status}")
+            raise GitHubError(f"GET redirect of {url}: HTTP {blob.status}")
         return blob.body
+
+    def get_log(self, url: str) -> bytes | None:
+        """Text log of a job. GitHub answers 302 to a link that expires in a
+        minute. Returns None if the log no longer exists (404/410)."""
+        return self.get_redirected(url)
+
+    def get_json_or_none(self, url: str, missing=(404, 422)):
+        """Like `get_json`, but None when the status is in `missing`."""
+        resp = self.request(url)
+        if resp.status in missing:
+            return None
+        if resp.status != 200:
+            raise GitHubError(f"GET {url}: HTTP {resp.status}")
+        try:
+            return resp.json()
+        except ValueError as e:
+            raise GitHubError(f"GET {url}: invalid JSON") from e

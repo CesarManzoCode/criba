@@ -50,6 +50,10 @@ def compress_log(text: bytes) -> bytes:
     return lzma.compress(text, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6)
 
 
+def decompress_log(data: bytes) -> bytes:
+    return lzma.decompress(data)
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -166,7 +170,7 @@ class Snapshot:
         return json.loads(self.read_bytes(key).decode("utf-8"))
 
     def read_log(self, key: str) -> bytes:
-        return lzma.decompress(self.read_bytes(key))
+        return decompress_log(self.read_bytes(key))
 
     # -- repositories and manifest ---------------------------------------
 

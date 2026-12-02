@@ -2,6 +2,7 @@
 
 import io
 import json
+import tarfile
 import tempfile
 import unittest
 import urllib.error
@@ -18,7 +19,38 @@ REPO = "supabase/auth"
 SINCE = "2026-11-02T00:00:00Z"
 UNTIL = "2026-11-04T00:00:00Z"
 LOG_HOST = "results-receiver.example"
+TAR_HOST = "codeload.example"
 TOKEN = "test-token"
+
+REF_SHA = "a" * 40
+REF_DATE = "2026-11-01T12:00:00Z"
+PR_TESTED = "c" * 40  # test merge commit of a pull request
+PR_HEAD = "d" * 40
+PR_BASE = "e" * 40
+PUSH_SHA = "f" * 40
+
+
+def _head_sha(run_id):
+    return format(run_id, "040x")
+
+
+def _tarball():
+    """A tiny Go module: `cmd` imports `internal/api`, which imports the root."""
+    files = {
+        "go.mod": "module github.com/supabase/auth\n",
+        "main.go": 'package main\n\nimport "github.com/supabase/auth/cmd"\n\nfunc main() { cmd.Run() }\n',
+        "cmd/root.go": 'package cmd\n\nimport (\n\t"fmt"\n\t"github.com/supabase/auth/internal/api"\n)\n',
+        "internal/api/api.go": 'package api\n\nimport "github.com/supabase/auth"\n',
+        "internal/api/api_test.go": "package api\n",
+    }
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for path, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"supabase-auth-aaaaaaa/{path}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 def _run(run_id, created, attempts=1, status="completed"):
@@ -66,7 +98,25 @@ class FakeGitHub:
         }
 
     def logs(self, job_id):
-        return f"2026-11-02T05:01:00.0000000Z log of job {job_id}\n".encode()
+        lines = [f"log of job {job_id}"]
+        if job_id in (1001, 1002, 2002):
+            lines += [
+                f"HEAD is now at {PR_TESTED[:7]} Merge {PR_HEAD} into {PR_BASE}",
+                "[command]/usr/bin/git log -1 --format=%H",
+                PR_TESTED,
+            ]
+        elif job_id == 3001:
+            lines += ["[command]/usr/bin/git log -1 --format=%H", PUSH_SHA]
+        # Job 4001 prints no checkout lines: its change is the attempt's head.
+        return "".join(f"2026-11-02T05:01:00.0000000Z {line}\n" for line in lines).encode()
+
+    def commit_files(self, sha):
+        if sha == _head_sha(103):
+            return [{"filename": f"f{i:03d}.go", "status": "modified"} for i in range(299, -1, -1)]
+        return [
+            {"filename": "z.go", "status": "added"},
+            {"filename": "a/b.go", "status": "renamed", "previous_filename": "a/old.go"},
+        ]
 
     def api_calls(self, fragment):
         return [url for url, _ in self.calls if fragment in url]
@@ -80,8 +130,21 @@ class FakeGitHub:
         path = parts.path.split("/")
         if parts.netloc == LOG_HOST:
             return Response(200, {}, self.logs(int(path[-1])))
+        if parts.netloc == TAR_HOST:
+            return Response(200, {}, _tarball())
         if parts.path == "/rate_limit":
             return Response(200, {"x-ratelimit-remaining": "4999"}, b'{"resources":{}}')
+        if parts.path == f"/repos/{REPO}":
+            return Response(200, {}, json.dumps({"default_branch": "master"}).encode())
+        if parts.path == f"/repos/{REPO}/commits":
+            body = [{"sha": REF_SHA, "commit": {"committer": {"date": REF_DATE}}}]
+            return Response(200, {}, json.dumps(body).encode())
+        if path[-2] == "commits":
+            return Response(200, {}, json.dumps({"files": self.commit_files(path[-1])}).encode())
+        if path[-2] == "compare":
+            return Response(200, {}, json.dumps({"files": self.commit_files(None)}).encode())
+        if path[-2] == "tarball":
+            return Response(302, {"location": f"https://{TAR_HOST}/tar/{path[-1]}"}, b"")
         if path[-1] == "runs" and "workflows" in path:
             start, end = (parse_time(t) for t in query["created"].split(".."))
             items = [r for r in self.runs if start <= parse_time(r["created_at"]) <= end]
@@ -92,7 +155,12 @@ class FakeGitHub:
             return self._page(parts, query, "jobs", items, len(items))
         if "attempts" in path:
             run_id, n = int(path[-3]), int(path[-1])
-            body = {"id": run_id, "run_attempt": n, "run_started_at": self.attempts[(run_id, n)]}
+            body = {
+                "head_sha": _head_sha(run_id),
+                "id": run_id,
+                "run_attempt": n,
+                "run_started_at": self.attempts[(run_id, n)],
+            }
             return Response(200, {}, json.dumps(body).encode())
         if path[-1] == "logs":
             return Response(302, {"location": f"https://{LOG_HOST}/logs/{path[-2]}?sig=x"}, b"")
@@ -188,6 +256,9 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(self.manifest()["last_download"], second)
         self.assertEqual(second_fake.api_calls("/attempts/"), [])
         self.assertEqual(second_fake.api_calls("/logs"), [])
+        self.assertEqual(second_fake.api_calls("/compare/"), [])
+        self.assertEqual(second_fake.api_calls("/commits/"), [])
+        self.assertEqual(second_fake.api_calls("/tarball/"), [])
         # Listings are asked again; objects are unchanged.
         self.assertNotEqual(second_fake.api_calls("/workflows/test.yml/runs"), [])
         objects = lambda m: json.loads(m)["objects"]
@@ -207,6 +278,68 @@ class DownloadTest(unittest.TestCase):
             self.assertNotIn("authorization", {k.lower() for k in headers})
         stored = snap.Snapshot(self.out).read_log(snap.log_key(self.repo.slug, 2002))
         self.assertEqual(stored, self.fake.logs(2002))
+
+    def test_changes_per_tested_commit(self):
+        code, _, stderr = _download(self.fake, self.out)
+        self.assertEqual(code, 0, stderr)
+        slug = self.repo.slug
+        keys = {o["key"] for o in self.manifest()["objects"] if o["kind"] == "changes"}
+        self.assertEqual(keys, {snap.changes_key(slug, s) for s in (PR_TESTED, PUSH_SHA, _head_sha(103))})
+        # Three jobs share the pull request's tested commit: one compare call.
+        self.assertEqual(
+            self.fake.api_calls("/compare/"),
+            [f"https://api.github.com/repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}"],
+        )
+        store = snap.Snapshot(self.out)
+        pr = store.read_json(snap.changes_key(slug, PR_TESTED))
+        self.assertEqual(
+            pr,
+            {
+                "base_sha": PR_BASE,
+                "files": [
+                    {"filename": "a/b.go", "previous_filename": "a/old.go", "status": "renamed"},
+                    {"filename": "z.go", "previous_filename": None, "status": "added"},
+                ],
+                "files_truncated": False,
+                "head_sha": PR_HEAD,
+                "tested_sha": PR_TESTED,
+            },
+        )
+        push = store.read_json(snap.changes_key(slug, PUSH_SHA))
+        self.assertEqual((push["base_sha"], push["head_sha"]), (None, _head_sha(102)))
+        self.assertEqual(self.fake.api_calls(f"/commits/{PUSH_SHA}"), [f"https://api.github.com/repos/{REPO}/commits/{PUSH_SHA}"])
+        # Without checkout lines the change is the attempt's head; 300 files truncate.
+        fallback = store.read_json(snap.changes_key(slug, _head_sha(103)))
+        self.assertEqual(fallback["tested_sha"], _head_sha(103))
+        self.assertTrue(fallback["files_truncated"])
+        names = [f["filename"] for f in fallback["files"]]
+        self.assertEqual(names, sorted(names))
+        entry = store.objects[snap.changes_key(slug, PR_TESTED)]
+        self.assertEqual(entry["source"], f"https://api.github.com/repos/{REPO}/compare/{PR_BASE}...{PR_HEAD}")
+
+    def test_reference_tree_index(self):
+        code, _, stderr = _download(self.fake, self.out)
+        self.assertEqual(code, 0, stderr)
+        manifest = self.manifest()
+        self.assertEqual(manifest["repos"], [{"name": REPO, "ref_sha": REF_SHA, "since": SINCE, "until": UNTIL}])
+        listing = self.fake.api_calls(f"/repos/{REPO}/commits?")
+        self.assertEqual(len(listing), 1)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(listing[0]).query)
+        self.assertEqual(query, {"sha": ["master"], "until": [SINCE], "per_page": ["1"]})
+        tar_calls = [h for u, h in self.fake.calls if urllib.parse.urlsplit(u).netloc == TAR_HOST]
+        self.assertEqual(len(tar_calls), 1)
+        self.assertNotIn("Authorization", tar_calls[0])
+        index = snap.Snapshot(self.out).read_json(snap.tree_key(self.repo.slug, REF_SHA))
+        self.assertEqual(index["ref_sha"], REF_SHA)
+        self.assertEqual(index["committed_at"], REF_DATE)
+        self.assertEqual(
+            index["files"],
+            ["cmd/root.go", "go.mod", "internal/api/api.go", "internal/api/api_test.go", "main.go"],
+        )
+        self.assertEqual(index["go_imports"], {".": ["cmd"], "cmd": ["internal/api"], "internal/api": ["."]})
+        # The tarball itself is not stored.
+        kinds = sorted({o["kind"] for o in manifest["objects"]})
+        self.assertEqual(kinds, ["changes", "jobs", "log", "run", "tree"])
 
     def test_exit_77_without_token(self):
         for env in ({}, {"GITHUB_TOKEN": ""}):
