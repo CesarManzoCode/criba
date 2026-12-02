@@ -11,6 +11,7 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - `download` guarda, además de ejecuciones, jobs y logs, los archivos cambiados de cada commit probado (`changes/<tested_sha>.json`, leído de las líneas de `actions/checkout` del log) y el índice del árbol de referencia (`tree/<ref_sha>.json`, derivado del tarball sin guardarlo).
 - Comando `freeze`: copia una instantánea reduciendo cada log a las líneas que leen los parsers, byte a byte y en orden.
 - Parser de `go test -v` y comando `parse-log --lang go`: resultados por prueba y subprueba con su paquete y duración, duración por paquete y marcas `truncated`, `no_test_results` y `mass_failure`; tolera marca de tiempo, BOM, secuencias ANSI y salida de linters intercalada.
+- Comando `normalize`: escribe `runs.jsonl`, `jobs.jsonl`, `results.jsonl`, `changes.jsonl`, `tree.json` y `snapshot.json` leyendo la instantánea solo por su manifiesto y comprobando el SHA-256 de cada objeto; variante y partición del nombre del job, commit probado del log, marcas de job de §7 y aprobados inferidos entre jobs de ExUnit del mismo commit, variante y partición.
 - Datos fijos de Go: cuatro logs reales de `supabase/auth` con dorados escritos por una extracción independiente (`fixtures/README.md`) y `verify/compare_golden.py` para compararlos con `parse-log`.
 
 ### Decisiones

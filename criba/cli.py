@@ -8,12 +8,14 @@ import argparse
 import lzma
 import os
 import sys
+from pathlib import Path
 
 from criba import snapshot as snap
 from criba.config import ConfigError, load_config
 from criba.download import download, parse_time
 from criba.freeze import freeze
 from criba.github import Client, GitHubError, NetworkError
+from criba.normalize import NormalizeError, normalize
 from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
 
@@ -167,6 +169,19 @@ def _cmd_parse_log(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_normalize(args, stdout, stderr) -> int:
+    try:
+        counts = normalize(args.snapshot, Path(args.out) / "normalized")
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    except (NormalizeError, snap.SnapshotError, OSError, ValueError, lzma.LZMAError) as e:
+        print(f"criba: normalize: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json(counts))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -183,5 +198,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_freeze(args, stdout, stderr)
     if args.command == "parse-log":
         return _cmd_parse_log(args, stdout, stderr)
+    if args.command == "normalize":
+        return _cmd_normalize(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE
