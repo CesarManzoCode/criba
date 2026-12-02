@@ -1,0 +1,6 @@
+{
+  "125959204220": {"job_name": "Test / Multigres", "partition": null, "repo": "supabase/auth", "variant": "multigres"},
+  "133354826021": {"job_name": "Test / OrioleDB", "partition": null, "repo": "supabase/auth", "variant": "orioledb"},
+  "138410421703": {"job_name": "Test / OrioleDB", "partition": null, "repo": "supabase/auth", "variant": "orioledb"},
+  "138410422301": {"job_name": "Test / Postgres", "partition": null, "repo": "supabase/auth", "variant": "postgres"}
+}

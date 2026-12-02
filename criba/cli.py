@@ -14,6 +14,7 @@ from criba.config import ConfigError, load_config
 from criba.download import download, parse_time
 from criba.freeze import freeze
 from criba.github import Client, GitHubError, NetworkError
+from criba.parse_go import parse_go_log
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -124,6 +125,44 @@ def _cmd_freeze(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _go_module() -> str:
+    """`go_module` of the only Go repository of criba.toml."""
+    config = load_config()
+    modules = sorted({c.go_module for c in config.values() if c.language == "go"})
+    if len(modules) != 1:
+        raise ConfigError(f"criba.toml must have exactly one go_module, found {len(modules)}")
+    return modules[0]
+
+
+def read_log(path) -> bytes:
+    """A log file as bytes; `.xz` files (by name or magic) are decompressed."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if str(path).endswith(".xz") or data.startswith(b"\xfd7zXZ\x00"):
+        data = lzma.decompress(data)
+    return data
+
+
+def _cmd_parse_log(args, stdout, stderr) -> int:
+    if args.lang != "go":
+        print(f"criba: parse-log: --lang {args.lang}: not implemented", file=stderr)
+        return EXIT_USAGE
+    try:
+        go_module = _go_module()
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    try:
+        text = read_log(args.file)
+    except (OSError, lzma.LZMAError) as e:
+        print(f"criba: parse-log: {args.file}: {e}", file=stderr)
+        return EXIT_ERROR
+    log = parse_go_log(text, args.variant.lower(), go_module, args.partition)
+    for record in log.results:
+        stdout.write(snap.dumps_json(record))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -138,5 +177,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_download(args, env, transport, stdout, stderr)
     if args.command == "freeze":
         return _cmd_freeze(args, stdout, stderr)
+    if args.command == "parse-log":
+        return _cmd_parse_log(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE
