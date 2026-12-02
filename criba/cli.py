@@ -1,0 +1,127 @@
+"""Command line of criba (CONTRACT §3).
+
+Exit codes: 0 success, 1 error, 2 wrong usage (also for commands not
+implemented yet), 77 when `download` has no token or no network.
+"""
+
+import argparse
+import os
+import sys
+
+from criba import snapshot as snap
+from criba.config import ConfigError, load_config
+from criba.download import download, parse_time
+from criba.github import Client, GitHubError, NetworkError
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+EXIT_UNAVAILABLE = 77
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="criba")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    p = sub.add_parser("download", help="download runs, jobs and logs into a snapshot")
+    p.add_argument("--since", required=True, help="start of the window (ISO 8601, inclusive)")
+    p.add_argument("--until", required=True, help="end of the window (ISO 8601, exclusive)")
+    p.add_argument("--out", required=True, help="snapshot directory")
+    p.add_argument("--repo", action="append", metavar="OWNER/NAME", help="repository of criba.toml (repeatable)")
+
+    p = sub.add_parser("freeze", help="write a reduced snapshot")
+    p.add_argument("--from", dest="source", required=True)
+    p.add_argument("--out", required=True)
+
+    p = sub.add_parser("parse-log", help="parse one test log into JSONL")
+    p.add_argument("--lang", required=True, choices=("go", "exunit"))
+    p.add_argument("--variant", required=True)
+    p.add_argument("--partition", type=int)
+    p.add_argument("file")
+
+    p = sub.add_parser("normalize", help="build the normalized model")
+    p.add_argument("--snapshot", required=True)
+    p.add_argument("--out", required=True)
+
+    for name in ("detect", "select"):
+        p = sub.add_parser(name)
+        p.add_argument("--normalized", required=True)
+        p.add_argument("--out", required=True)
+
+    p = sub.add_parser("replay")
+    p.add_argument("--normalized", required=True)
+    p.add_argument("--flaky", required=True)
+    p.add_argument("--selections", required=True)
+    p.add_argument("--out", required=True)
+
+    p = sub.add_parser("cost")
+    p.add_argument("--normalized", required=True)
+    p.add_argument("--flaky", required=True)
+    p.add_argument("--out", required=True)
+
+    p = sub.add_parser("run", help="run every step on a snapshot")
+    p.add_argument("--snapshot", required=True)
+    p.add_argument("--out", required=True)
+
+    return parser
+
+
+def _cmd_download(args, env, transport, stdout, stderr) -> int:
+    try:
+        since, until = parse_time(args.since), parse_time(args.until)
+    except ValueError as e:
+        print(f"criba: download: invalid time: {e}", file=stderr)
+        return EXIT_USAGE
+    if since >= until:
+        print("criba: download: --since must be earlier than --until", file=stderr)
+        return EXIT_USAGE
+    try:
+        config = load_config()
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    names = args.repo or sorted(config)
+    unknown = [n for n in names if n not in config]
+    if unknown:
+        print(f"criba: download: not in criba.toml: {', '.join(unknown)}", file=stderr)
+        return EXIT_USAGE
+    repos = [config[n] for n in dict.fromkeys(names)]
+
+    token = env.get("GITHUB_TOKEN", "")
+    if not token:
+        print("criba: download: GITHUB_TOKEN is not set", file=stderr)
+        return EXIT_UNAVAILABLE
+    client = Client(token, transport=transport)
+    try:
+        client.check_access()
+    except NetworkError as e:
+        print(f"criba: download: no network: {e}", file=stderr)
+        return EXIT_UNAVAILABLE
+    except GitHubError as e:
+        print(f"criba: download: {e}", file=stderr)
+        return EXIT_ERROR
+
+    try:
+        snapshot = snap.Snapshot(args.out)
+        last = download(client, snapshot, repos, since, until, err=stderr)
+    except (GitHubError, snap.SnapshotError, OSError) as e:
+        print(f"criba: download: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json(last))
+    return EXIT_OK
+
+
+def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
+    """Entry point. `env` and `transport` are injectable for tests."""
+    env = os.environ if env is None else env
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else EXIT_USAGE
+    if args.command == "download":
+        return _cmd_download(args, env, transport, stdout, stderr)
+    print(f"criba: {args.command}: not implemented", file=stderr)
+    return EXIT_USAGE
