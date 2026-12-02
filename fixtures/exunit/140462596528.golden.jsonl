@@ -1,0 +1,1 @@
+{"inferred":false,"name":"Realtime.Tenants.AuthorizationTest test database error handles small pool size","partition":4,"result":"fail","retry_attempt":1,"subtest":"%{authorize_function: false}","unit":"test/realtime/tenants/authorization_test.exs","variant":"pg17"}

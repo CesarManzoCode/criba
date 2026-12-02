@@ -1,0 +1,6 @@
+{
+  "135988439684": {"job_name": "Tests (pg15 - Partition 1)", "partition": 1, "repo": "supabase/realtime", "variant": "pg15"},
+  "140462596528": {"job_name": "Tests (pg17 - Partition 4)", "partition": 4, "repo": "supabase/realtime", "variant": "pg17"},
+  "141613741501": {"job_name": "Tests (orioledb17 - Partition 4)", "partition": 4, "repo": "supabase/realtime", "variant": "orioledb17"},
+  "141613741734": {"job_name": "Tests (orioledb17 - Partition 3)", "partition": 3, "repo": "supabase/realtime", "variant": "orioledb17"}
+}

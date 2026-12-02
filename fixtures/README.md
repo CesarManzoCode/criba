@@ -88,8 +88,114 @@ Resultado: 2541, 2481, 2579 y 0 registros. El de 138410422301 está vacío.
 - Fallas, comparadas a mano con el log: en 133354826021, `TestWatchNotify` (10.04 s), `TestWatchNotify/PollerFallbackOnAddDirError` (9.62 s) y `TestWatchNotify/EndToEnd` (0.04 s), en `internal/reloader` (`FAIL github.com/supabase/auth/internal/reloader 11.778s`); en 125959204220, `TestWatchNotify` (0.51 s) y `TestWatchNotify/BrokenWatcher` (0.02 s), en `internal/reloader`. 138410421703 no tiene `fail`.
 - 138410422301 corre `make -j4 release-test`: `staticcheck` falla con `exit code 2` antes de cualquier `go test`, y el log no tiene líneas de resultado.
 
+## `exunit/`: logs reales de `supabase/realtime`
+
+| job | `job_name` | variante | partición | qué cubre |
+| --- | --- | --- | --- | --- |
+| 141613741501 | `Tests (orioledb17 - Partition 4)` | `orioledb17` | 4 | reintento que pasa |
+| 135988439684 | `Tests (pg15 - Partition 1)` | `pg15` | 1 | reintento que falla |
+| 140462596528 | `Tests (pg17 - Partition 4)` | `pg17` | 4 | reintento inconcluso (`There are no tests to run`), falla con `Parameters:` |
+| 141613741734 | `Tests (orioledb17 - Partition 3)` | `orioledb17` | 3 | sin fallas; misma ejecución (46347684108) que 141613741501 |
+
+Los metadatos de cada job están en `exunit/fixtures.json`. 141613741501 y 141613741734 son de la ejecución 46347684108, intento 1; 135988439684 es de la ejecución 44645950905 y 140462596528 de la 45986275110, ambas en el intento 1.
+
+### Descarga (2 dic 2026)
+
+```sh
+mkdir -p /tmp/k104dl
+for id in 141613741501 135988439684 140462596528 141613741734; do
+  gh api --allow-escape-sequences "repos/supabase/realtime/actions/jobs/$id/logs" > "/tmp/k104dl/$id.log"
+done
+for id in 141613741501 135988439684 140462596528 141613741734; do
+  xz -9e -k -c "/tmp/k104dl/$id.log" > "fixtures/exunit/$id.log.xz"
+done
+```
+
+SHA-256 de los logs sin comprimir:
+
+```
+60f800a5106a7a803df5a97962e250b6632c0688d80478c35c2ff908b4ae93b5  135988439684.log
+e037a39bddec0d28a7d8f1ec5b2a9ccce1887da094f4e6ab5b4f759133b29b2a  140462596528.log
+52656ccbb73e319fd0158143f66a266fbc5e6e8c2a19b7067db523b8146877d0  141613741501.log
+a59e2cb786a44ef8032da126d9ecafc2ac8314d95742409e9807068fc67a383f  141613741734.log
+```
+
+### Dorados
+
+`exunit/golden.sh ID VARIANTE PARTICIÓN` (GNU sed y awk, `LC_ALL=C`) quita el BOM, el retorno de carro, la marca de tiempo y las secuencias ANSI, y en una sola pasada de awk:
+
+- parte el log en intento 1 e intento 2 por la línea `retrying only the failed tests`;
+- toma cada cabecera de falla `N) test ... (Módulo)` (o `N) Módulo: failure on setup_all callback`), con `Parameters:` de la línea siguiente como `subtest` y la primera línea `test/...exs:N` del bloque como `unit`; el bloque se cierra en `Finished in` o en la línea de resumen, así que la salida registrada después no cuenta;
+- escribe las fallas del intento 1 (`retry_attempt` 1); si el intento 2 imprime `There are no tests to run` o `Retry selected no tests`, nada más; si no, las fallas del intento 2 (`retry_attempt` 2) y, si el intento 2 tiene línea de resumen, un `pass` inferido con `retry_attempt` 2 por cada falla del intento 1 que no reaparece.
+
+Cada intento de cada prueba es un registro aparte, en orden de aparición (las inferidas van en la línea del resumen del intento 2, después de las fallas de ese intento).
+
+```sh
+sh fixtures/exunit/golden.sh 141613741501 orioledb17 4
+sh fixtures/exunit/golden.sh 135988439684 pg15 1
+sh fixtures/exunit/golden.sh 140462596528 pg17 4
+sh fixtures/exunit/golden.sh 141613741734 orioledb17 3
+```
+
+Contenido de `exunit/golden.sh`:
+
+```sh
+#!/bin/sh
+# Independent golden extraction (fixtures/README.md). Usage, from the repository root: golden.sh JOB_ID VARIANT PARTITION
+xz -dc "fixtures/exunit/$1.log.xz" \
+| LC_ALL=C sed -E '1s/^\xEF\xBB\xBF//; s/\r$//; s/^[^ ]+Z //; s/\x1B\[[0-9;?]*[A-Za-z]//g' \
+| LC_ALL=C awk -v variant="$2" -v partition="$3" '
+  function esc(s) { gsub(/[\\"]/, "\\\\&", s); return s }
+  function rec(i, result, attempt, inferred) {
+    sub_ = (subtest[i] == "") ? "null" : "\"" esc(subtest[i]) "\""
+    return "{\"inferred\":" inferred ",\"name\":\"" esc(name[i]) "\",\"partition\":" partition \
+      ",\"result\":\"" result "\",\"retry_attempt\":" attempt ",\"subtest\":" sub_ \
+      ",\"unit\":\"" esc(unit[i]) "\",\"variant\":\"" variant "\"}"
+  }
+  BEGIN { att = 1; n = 0; open = 0 }
+  att == 1 && /retrying only the failed tests/ { att = 2; open = 0; next }
+  att == 2 && (/There are no tests to run/ || /Retry selected no tests/) { inconclusive = 1; open = 0; next }
+  /^ +[0-9]+\) (doc)?test .* \([A-Za-z0-9_.]+\)$/ {
+    line = $0; sub(/^ +[0-9]+\) /, "", line)
+    module = line; sub(/.* \(/, "", module); sub(/\)$/, "", module)
+    title = substr(line, 1, length(line) - length(module) - 3)
+    n++; name[n] = module " " title; subtest[n] = ""; unit[n] = "?"; attempt[n] = att
+    open = 1; hdr = NR; want_unit = 1; next
+  }
+  /^ +[0-9]+\) [A-Z][A-Za-z0-9_.]*: failure on setup_all callback/ {
+    module = $2; sub(/:$/, "", module)
+    n++; name[n] = module " setup_all"; subtest[n] = ""; unit[n] = "?"; attempt[n] = att
+    open = 1; hdr = NR; want_unit = 0; next
+  }
+  /^Finished in / { open = 0; next }
+  /^([0-9]+ doctests?, )?[0-9]+ tests?, [0-9]+ failures?/ { open = 0; if (att == 2) done2 = 1; next }
+  open && NR == hdr + 1 && /^ +Parameters: / { p = $0; sub(/^ +Parameters: /, "", p); subtest[n] = p; next }
+  open && want_unit && /^ +test\/[^ ]+\.exs:[0-9]+$/ { u = $0; sub(/^ +/, "", u); sub(/:[0-9]+$/, "", u); unit[n] = u; want_unit = 0 }
+  END {
+    for (i = 1; i <= n; i++) if (attempt[i] == 1) print rec(i, "fail", 1, "false")
+    if (inconclusive) exit
+    for (i = 1; i <= n; i++) if (attempt[i] == 2) { print rec(i, "fail", 2, "false"); again[name[i] SUBSEP subtest[i] SUBSEP unit[i]] = 1 }
+    if (!done2) exit
+    for (i = 1; i <= n; i++) {
+      k = name[i] SUBSEP subtest[i] SUBSEP unit[i]
+      if (attempt[i] == 1 && !(k in again) && !(k in passed)) { print rec(i, "pass", 2, "true"); passed[k] = 1 }
+    }
+  }' > "fixtures/exunit/$1.golden.jsonl"
+```
+
+Resultado: 2, 2, 1 y 0 registros.
+
+### Revisión contra el log
+
+- 141613741501: intento 1 con una falla, `test regional broadcasting untagged broadcasts fan out across regions (Realtime.GenRpcPubSubTest)` en `test/realtime/gen_rpc_pub_sub_test.exs:124`, seguida de la salida registrada de la prueba; resumen `1 doctest, 651 tests, 1 failure (35 excluded)`. El intento 2 imprime `1 test, 0 failures` y `Retry passed`: dorado = la falla y su `pass` inferido.
+- 135988439684: la misma falla de `Realtime.PresenceTest` (`test/realtime/presence_test.exs:434`) en los dos intentos; el intento 2 imprime `1 test, 1 failure` y `Retry also failed`: dorado = dos `fail`, intento 1 y 2.
+- 140462596528: una falla de `Realtime.Tenants.AuthorizationTest` con `Parameters: %{authorize_function: false}` (`test/realtime/tenants/authorization_test.exs:420`); el intento 2 imprime `There are no tests to run` y `Retry selected no tests`: dorado = solo el `fail` del intento 1.
+- 141613741734: `18 doctests, 916 tests, 0 failures (1 excluded)` y sin reintento: dorado vacío.
+- Ningún log tiene fallas de `setup_all` ni de doctests.
+
 ## Comparación
 
 ```sh
 python3 verify/compare_golden.py go
+python3 verify/compare_golden.py exunit
 ```

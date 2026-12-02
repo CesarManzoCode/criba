@@ -14,6 +14,7 @@ from criba.config import ConfigError, load_config
 from criba.download import download, parse_time
 from criba.freeze import freeze
 from criba.github import Client, GitHubError, NetworkError
+from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
 
 EXIT_OK = 0
@@ -144,21 +145,24 @@ def read_log(path) -> bytes:
 
 
 def _cmd_parse_log(args, stdout, stderr) -> int:
-    if args.lang != "go":
-        print(f"criba: parse-log: --lang {args.lang}: not implemented", file=stderr)
-        return EXIT_USAGE
-    try:
-        go_module = _go_module()
-    except ConfigError as e:
-        print(f"criba: {e}", file=stderr)
-        return EXIT_ERROR
+    go_module = None
+    if args.lang == "go":
+        try:
+            go_module = _go_module()
+        except ConfigError as e:
+            print(f"criba: {e}", file=stderr)
+            return EXIT_ERROR
     try:
         text = read_log(args.file)
     except (OSError, lzma.LZMAError) as e:
         print(f"criba: parse-log: {args.file}: {e}", file=stderr)
         return EXIT_ERROR
-    log = parse_go_log(text, args.variant.lower(), go_module, args.partition)
-    for record in log.results:
+    variant = args.variant.lower()
+    if args.lang == "go":
+        results = parse_go_log(text, variant, go_module, args.partition).results
+    else:
+        results = parse_exunit_log(text, variant, args.partition).results
+    for record in results:
         stdout.write(snap.dumps_json(record))
     return EXIT_OK
 

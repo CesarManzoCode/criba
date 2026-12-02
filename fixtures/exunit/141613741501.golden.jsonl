@@ -1,0 +1,2 @@
+{"inferred":false,"name":"Realtime.GenRpcPubSubTest test regional broadcasting untagged broadcasts fan out across regions","partition":4,"result":"fail","retry_attempt":1,"subtest":null,"unit":"test/realtime/gen_rpc_pub_sub_test.exs","variant":"orioledb17"}
+{"inferred":true,"name":"Realtime.GenRpcPubSubTest test regional broadcasting untagged broadcasts fan out across regions","partition":4,"result":"pass","retry_attempt":2,"subtest":null,"unit":"test/realtime/gen_rpc_pub_sub_test.exs","variant":"orioledb17"}
