@@ -36,9 +36,15 @@ def model_dir(path: Path) -> Path:
     return path / "normalized"
 
 
-def load_jsonl(path: Path) -> list[dict]:
+def iter_jsonl(path: Path):
     with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+        for line in f:
+            if line.strip():
+                yield json.loads(line)
+
+
+def load_jsonl(path: Path) -> list[dict]:
+    return list(iter_jsonl(path))
 
 
 def ident(row: dict) -> tuple:
@@ -135,7 +141,9 @@ def main(argv: list[str]) -> int:
     try:
         directory = model_dir(Path(argv[0]))
         jobs = load_jsonl(directory / "jobs.jsonl")
-        results = load_jsonl(directory / "results.jsonl")
+        # The cost only reads failures; keeping every result as a dict would
+        # pass the 1 GiB of CONTRACT §1.
+        results = [r for r in iter_jsonl(directory / "results.jsonl") if r["result"] == "fail"]
         snapshot = json.loads((directory / "snapshot.json").read_text(encoding="utf-8"))
         flaky_report = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         report = json.loads(Path(argv[2]).read_text(encoding="utf-8"))

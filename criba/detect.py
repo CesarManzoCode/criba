@@ -22,6 +22,7 @@ one `pass` and one `fail` observation.
 import json
 from pathlib import Path
 
+from criba import snapshot as snap
 from criba.normalize import UNUSABLE
 from criba.parse_go import MASS_FAILURE_THRESHOLD
 
@@ -35,8 +36,7 @@ class DetectError(Exception):
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return snap.read_jsonl(path)
 
 
 def resolve_normalized(directory: Path | str) -> Path:

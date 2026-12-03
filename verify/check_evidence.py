@@ -43,13 +43,15 @@ def model_dir(path: Path) -> Path:
     return path / "normalized"
 
 
-def load_jsonl(path: Path) -> list[dict]:
-    rows = []
+def iter_jsonl(path: Path):
     with open(path, encoding="utf-8") as f:
         for line in f:
             if line.strip():
-                rows.append(json.loads(line))
-    return rows
+                yield json.loads(line)
+
+
+def load_jsonl(path: Path) -> list[dict]:
+    return list(iter_jsonl(path))
 
 
 def result_key(repo, run_id, run_attempt, job_id, partition, retry_attempt, result, inferred, log_line, unit, name, subtest, variant, tested_sha) -> str:
@@ -120,22 +122,28 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         directory = model_dir(Path(argv[0]))
-        rows = load_jsonl(directory / "results.jsonl")
-        job_rows = load_jsonl(directory / "jobs.jsonl")
         report = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         flaky = report["flaky"]
         needed = report["params"]["min_distinct_commits"]
+        # Only the rows of the observed identities are kept: the whole
+        # results.jsonl does not fit in the 1 GiB of CONTRACT §1 as dicts.
+        identities = {
+            json.dumps([e.get(k) for k in ("repo", "unit", "name", "subtest", "variant")]) for e in flaky if isinstance(e, dict)
+        }
+        known = set()
+        for r in iter_jsonl(directory / "results.jsonl"):
+            if json.dumps([r["repo"], r["unit"], r["name"], r["subtest"], r["variant"]]) in identities:
+                known.add(
+                    result_key(
+                        r["repo"], r["run_id"], r["run_attempt"], r["job_id"], r["partition"], r["retry_attempt"], r["result"],
+                        r["inferred"], r["log_line"], r["unit"], r["name"], r["subtest"], r["variant"], r["tested_sha"],
+                    )
+                )
+        job_rows = load_jsonl(directory / "jobs.jsonl")
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as e:
         print(f"FAIL: cannot read the inputs: {e}")
         return 1
 
-    known = {
-        result_key(
-            r["repo"], r["run_id"], r["run_attempt"], r["job_id"], r["partition"], r["retry_attempt"], r["result"], r["inferred"],
-            r["log_line"], r["unit"], r["name"], r["subtest"], r["variant"], r["tested_sha"],
-        )
-        for r in rows
-    }
     jobs = {(j["repo"], j["job_id"]): j for j in job_rows}
 
     false_evidence = 0

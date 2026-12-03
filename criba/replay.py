@@ -6,19 +6,23 @@ a `flaky-report.json` and the rows of a `selections.jsonl`. The selection was
 made with the past only (§12); the truth here may use the whole history.
 
 - Replay set: a change enters if the earliest of its runs (by `created_at`,
-  then `run_id`) has, in attempt 1, at least one test job, all of them of
-  the change's `tested_sha`, one for each variant the change ran in any run
-  or attempt, all usable, and each with its time (Go: package lines;
-  ExUnit: `summary.finished_ms`). Otherwise it is excluded and counted under
-  the first motive that applies, in this order: `no_first_attempt`,
-  `mixed_commits`, `missing_variant`, the first job flag of `EXCLUDE_FLAGS`
-  that some attempt-1 job has, `no_duration`.
-- Baseline and saving, in integer milliseconds of attempt 1 of the earliest
-  run. Go: baseline = sum of the package durations of every job; saving =
-  sum of the durations of the packages whose unit is not selected. ExUnit:
-  per variant, `suite_ms` = sum of `finished_ms` of its partitions; saving
-  of the variant = `suite_ms * |universe - selected| // |universe|` (0 with
-  an empty universe); baseline = sum of `suite_ms`.
+  then `run_id`) has, in its first attempt with jobs, at least one test
+  job, all of them of the change's `tested_sha`, one for each variant the
+  change ran in any run or attempt, all usable, and each with its time (Go:
+  package lines; ExUnit: `summary.finished_ms`). An attempt without jobs
+  ran nothing: a pull request from a fork waits for approval as an
+  `action_required` attempt 1 and runs as attempt 2 (§5.1). Otherwise the
+  change is excluded and counted under the first motive that applies, in
+  this order: `no_first_attempt` (no attempt with jobs), `mixed_commits`,
+  `missing_variant`, the first job flag of `EXCLUDE_FLAGS` that one of
+  those jobs has, `no_duration`.
+- Baseline and saving, in integer milliseconds of that first attempt with
+  jobs of the earliest run. Go: baseline = sum of the package durations of
+  every job; saving = sum of the durations of the packages whose unit is
+  not selected. ExUnit: per variant, `suite_ms` = sum of `finished_ms` of
+  its partitions; saving of the variant = `suite_ms * |universe -
+  selected| // |universe|` (0 with an empty universe); baseline = sum of
+  `suite_ms`.
 - Real failure (§11): a top-level identity (Go: `subtest` null; ExUnit:
   every identity) in one variant with at least one `fail` and no `pass`
   (explicit or inferred) in the usable jobs of the change's `tested_sha`,
@@ -35,6 +39,7 @@ made with the past only (§12); the truth here may use the whole history.
 import json
 from pathlib import Path
 
+from criba import snapshot as snap
 from criba.config import RepoConfig, load_config
 from criba.detect import resolve_normalized
 from criba.download import parse_time
@@ -53,8 +58,7 @@ class ReplayError(Exception):
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return snap.read_jsonl(path)
 
 
 def _subtest_key(subtest: str | None) -> tuple:
@@ -118,7 +122,8 @@ def exclusion(change: dict, attempt1: list[dict], variants: set[str], language: 
 
 
 def saving(attempt1: list[dict], language: str, packages: dict, universe: set, selected: set) -> tuple[int, int]:
-    """`(baseline_ms, saved_ms)` of attempt 1 of the earliest run (§13)."""
+    """`(baseline_ms, saved_ms)` of the first attempt with jobs of the
+    earliest run (§13)."""
     if language == "go":
         baseline = saved = 0
         for j in attempt1:
@@ -212,9 +217,12 @@ def replay(
         packages.setdefault((p["repo"], p["job_id"]), []).append(p)
 
     attempts: dict[tuple, list[dict]] = {}
+    first_attempt: dict[tuple, int] = {}  # (repo, run_id) -> first attempt with jobs
     commit_jobs: dict[tuple, list[dict]] = {}
     for j in jobs:
         attempts.setdefault((j["repo"], j["run_id"], j["run_attempt"]), []).append(j)
+        run = (j["repo"], j["run_id"])
+        first_attempt[run] = min(first_attempt.get(run, j["run_attempt"]), j["run_attempt"])
         commit_jobs.setdefault((j["repo"], j["tested_sha"]), []).append(j)
     usable_ids = {(j["repo"], j["job_id"]) for j in jobs if not UNUSABLE.intersection(j["flags"])}
     commit_results: dict[tuple, list[dict]] = {}
@@ -242,7 +250,7 @@ def replay(
             if j["run_id"] in run_ids and "carried_over" not in j["flags"]
         }
         run_id = first_run(change, created)
-        attempt1 = attempts.get((repo, run_id, 1), []) if run_id is not None else []
+        attempt1 = attempts.get((repo, run_id, first_attempt.get((repo, run_id))), [])
         motive = exclusion(change, attempt1, variants, language, packages)
         if motive is not None:
             excluded[motive] = excluded.get(motive, 0) + 1

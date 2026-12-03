@@ -108,6 +108,7 @@ class _Normalizer:
         self.runs: list[dict] = []
         self.jobs: list[dict] = []
         self.results: list[dict] = []
+        self.intern = snap.interner()  # results share their repeated strings
         self.packages: list[dict] = []
         self.trees: dict[str, dict | None] = {}
         self.summary_lines: dict[tuple[str, int], int] = {}  # (repo, job_id) -> line
@@ -207,13 +208,16 @@ class _Normalizer:
         self.jobs.append(record)
         for r in records:
             self.results.append(
-                dict(
-                    r,
-                    job_id=job["id"],
-                    repo=cfg.name,
-                    run_attempt=run_attempt,
-                    run_id=run_id,
-                    tested_sha=change["tested_sha"],
+                snap.intern_row(
+                    dict(
+                        r,
+                        job_id=job["id"],
+                        repo=cfg.name,
+                        run_attempt=run_attempt,
+                        run_id=run_id,
+                        tested_sha=change["tested_sha"],
+                    ),
+                    self.intern,
                 )
             )
         if not carried and is_executed(job) and change["tested_sha"]:
@@ -253,23 +257,26 @@ class _Normalizer:
                     continue
                 for unit, name, subtest in sorted(failing - named.get(key, set()), key=_identity_order):
                     inferred.append(
-                        {
-                            "duration_ms": None,
-                            "inferred": True,
-                            "job_id": job["job_id"],
-                            "log_line": line,
-                            "name": name,
-                            "partition": job["partition"],
-                            "repo": job["repo"],
-                            "result": "pass",
-                            "retry_attempt": 1,
-                            "run_attempt": job["run_attempt"],
-                            "run_id": job["run_id"],
-                            "subtest": subtest,
-                            "tested_sha": job["tested_sha"],
-                            "unit": unit,
-                            "variant": job["variant"],
-                        }
+                        snap.intern_row(
+                            {
+                                "duration_ms": None,
+                                "inferred": True,
+                                "job_id": job["job_id"],
+                                "log_line": line,
+                                "name": name,
+                                "partition": job["partition"],
+                                "repo": job["repo"],
+                                "result": "pass",
+                                "retry_attempt": 1,
+                                "run_attempt": job["run_attempt"],
+                                "run_id": job["run_id"],
+                                "subtest": subtest,
+                                "tested_sha": job["tested_sha"],
+                                "unit": unit,
+                                "variant": job["variant"],
+                            },
+                            self.intern,
+                        )
                     )
         self.results.extend(inferred)
 
@@ -318,10 +325,6 @@ class _Normalizer:
         return out
 
 
-def _jsonl(rows: list[dict]) -> bytes:
-    return "".join(snap.dumps_json(r) for r in rows).encode("utf-8")
-
-
 def normalize(snapshot_dir: Path | str, out_dir: Path | str, config: dict[str, RepoConfig] | None = None) -> dict:
     """Write the normalized model of the snapshot in `snapshot_dir` into
     `out_dir` (the `normalized/` folder itself). Returns the line count of
@@ -346,11 +349,11 @@ def normalize(snapshot_dir: Path | str, out_dir: Path | str, config: dict[str, R
     norm.packages.sort(key=lambda p: (p["repo"], p["run_id"], p["run_attempt"], p["job_id"], p["log_line"]))
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    snap.write_atomic(out_dir / "runs.jsonl", _jsonl(norm.runs))
-    snap.write_atomic(out_dir / "jobs.jsonl", _jsonl(norm.jobs))
-    snap.write_atomic(out_dir / "results.jsonl", _jsonl(norm.results))
-    snap.write_atomic(out_dir / "packages.jsonl", _jsonl(norm.packages))
-    snap.write_atomic(out_dir / "changes.jsonl", _jsonl(changes))
+    snap.write_jsonl(out_dir / "runs.jsonl", norm.runs)
+    snap.write_jsonl(out_dir / "jobs.jsonl", norm.jobs)
+    snap.write_jsonl(out_dir / "results.jsonl", norm.results)
+    snap.write_jsonl(out_dir / "packages.jsonl", norm.packages)
+    snap.write_jsonl(out_dir / "changes.jsonl", changes)
     snap.write_json(out_dir / "tree.json", norm.trees)
     snap.write_json(out_dir / "snapshot.json", {"manifest_sha256": snap.sha256_bytes(manifest_bytes)})
     return {

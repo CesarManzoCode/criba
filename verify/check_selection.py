@@ -155,7 +155,6 @@ def main(argv: list[str]) -> int:
         directory = model_dir(Path(argv[0]))
         changes = load_jsonl(directory / "changes.jsonl")
         jobs = load_jsonl(directory / "jobs.jsonl")
-        results = load_jsonl(directory / "results.jsonl")
         trees = json.loads((directory / "tree.json").read_text(encoding="utf-8"))
         selections = load_jsonl(Path(argv[1]))
         with open(CONFIG, "rb") as f:
@@ -168,9 +167,18 @@ def main(argv: list[str]) -> int:
     for j in jobs:
         if j.get("completed_at"):
             finished[(j["repo"], j["job_id"])] = instant(j["completed_at"])
+    # Streamed: only the units of each job are kept, the whole results.jsonl
+    # does not fit in the 1 GiB of CONTRACT §1 as dicts.
     units_by_job: dict[tuple, set] = {}
-    for r in results:
-        units_by_job.setdefault((r["repo"], r["job_id"]), set()).add(r["unit"])
+    try:
+        with open(directory / "results.jsonl", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    units_by_job.setdefault((r["repo"], r["job_id"]), set()).add(r["unit"])
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"FAIL: cannot read the inputs: {e}")
+        return 1
 
     by_change: dict[tuple, list[dict]] = {}
     for sel in selections:

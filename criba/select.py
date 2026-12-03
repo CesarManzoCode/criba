@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from criba import snapshot as snap
 from criba.config import RepoConfig, load_config
 from criba.detect import resolve_normalized
 from criba.download import parse_time
@@ -241,8 +242,7 @@ def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None,
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return snap.read_jsonl(path)
 
 
 def _inferred_between_jobs(r: dict) -> bool:

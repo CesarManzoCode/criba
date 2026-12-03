@@ -357,11 +357,19 @@ class DownloadTest(unittest.TestCase):
         self.assertTrue(self.fake.calls[0][0].endswith("/rate_limit"))
         self.assertFalse(self.out.exists())
 
-    def test_unimplemented_command_exits_2(self):
-        stderr = io.StringIO()
-        code = cli.main(["run", "--snapshot", "a", "--out", "b"], env={}, stdout=io.StringIO(), stderr=stderr)
-        self.assertEqual(code, 2)
-        self.assertIn("not implemented", stderr.getvalue())
+    def test_wrong_usage_exits_2(self):
+        # Every subcommand is implemented; exit 2 is for wrong usage (§3).
+        for argv, message in (
+            (["download", "--since", UNTIL, "--until", SINCE, "--out", str(self.out)], "--since must be earlier"),
+            (["download", "--since", "yesterday", "--until", UNTIL, "--out", str(self.out)], "invalid time"),
+            (["download", "--since", SINCE, "--until", UNTIL, "--out", str(self.out), "--repo", "a/b"], "not in criba.toml"),
+        ):
+            stderr = io.StringIO()
+            code = cli.main(argv, env={"GITHUB_TOKEN": TOKEN}, transport=self.fake, stdout=io.StringIO(), stderr=stderr)
+            self.assertEqual(code, 2, argv)
+            self.assertIn(message, stderr.getvalue())
+        self.assertEqual(self.fake.calls, [])
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":

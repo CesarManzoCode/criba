@@ -26,6 +26,7 @@ least one flaky identity.
 import json
 from pathlib import Path
 
+from criba import snapshot as snap
 from criba.detect import resolve_normalized
 
 FORMAT = "criba-cost/1"
@@ -37,8 +38,7 @@ class CostError(Exception):
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return snap.read_jsonl(path)
 
 
 def _identity_order(identity: tuple) -> tuple:

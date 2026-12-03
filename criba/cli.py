@@ -217,8 +217,7 @@ def _cmd_select(args, stdout, stderr) -> int:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return snap.read_jsonl(path)
 
 
 def _cmd_replay(args, stdout, stderr) -> int:

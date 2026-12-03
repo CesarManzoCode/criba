@@ -570,6 +570,7 @@ def _job_obj(repo: Repo, run_id: int, attempt: int, job_id: int, name: str, chan
         "run_attempt": attempt,
         "run_id": run_id,
         "run_url": f"{API}/repos/{repo.name}/actions/runs/{run_id}",
+        "started_at": iso(started),
         "status": "completed",
         "url": f"{API}/repos/{repo.name}/actions/jobs/{job_id}",
         "workflow_name": "Test" if repo.name == AUTH else "Tests",

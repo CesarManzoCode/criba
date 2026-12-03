@@ -186,8 +186,8 @@ Para el cambio `c` con instante `t`, con datos **solo** de: sus archivos cambiad
 
 ## 13. Reproducción y métricas [diseño]
 
-- **Conjunto de reproducción**: cambios cuya ejecución más antigua tiene, en el intento 1, al menos un job de prueba por variante y todos sus jobs de prueba utilizables. Los demás se excluyen y se cuentan por motivo.
-- **Unidad de ahorro**: milisegundos de ejecución de pruebas del intento 1 de la ejecución más antigua del cambio.
+- **Conjunto de reproducción**: cambios cuya ejecución más antigua tiene, en su primer intento con jobs, al menos un job de prueba por variante y todos sus jobs de prueba utilizables. Un intento sin jobs no ejecutó nada: el PR de un fork espera aprobación como intento 1 `action_required` sin jobs y corre como intento 2 [hecho: 13 cambios de `snapshots/real/`, 7 de auth y 6 de realtime]. Los demás se excluyen y se cuentan por motivo.
+- **Unidad de ahorro**: milisegundos de ejecución de pruebas de ese primer intento con jobs de la ejecución más antigua del cambio.
   - Go: base = suma de las duraciones de paquete de todos los jobs; ahorro = suma de las duraciones de los paquetes no elegidos.
   - ExUnit (sin duración por prueba): por variante, `suite_ms` = suma de `summary.finished_ms` de sus particiones; ahorro de la variante = `suite_ms × |universo − elegidas| // |universo|` (división entera); base = suma de `suite_ms`.
 - **Escape**: falla real del cambio (§11) cuya `unit` no fue elegida.

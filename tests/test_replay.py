@@ -20,7 +20,7 @@ RECOMPUTE = ROOT / "verify" / "recompute_replay.py"
 VALIDATE = ROOT / "verify" / "validate_schema.py"
 SCHEMA = ROOT / "schemas" / "replay-report.schema.json"
 
-SHA_A, SHA_B, SHA_C, SHA_D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+SHA_A, SHA_B, SHA_C, SHA_D, SHA_E = "a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40
 API, MODELS, STORAGE = "internal/api", "internal/models", "internal/storage"
 RT_UNITS = ["test/realtime/api_test.exs", "test/realtime/presence_test.exs", "test/realtime/tenants_test.exs"]
 
@@ -255,6 +255,39 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(self.report["by_repo"][RT]["escape_rate"], 0.0)
         self.assertEqual(self.report["snapshot_sha256"], MANIFEST_SHA)
         self.assertEqual(self.report["format"], "criba-replay/1")
+
+    def test_attempt_without_jobs_does_not_exclude_the_change(self):
+        # A pull request from a fork: attempt 1 is `action_required` and has
+        # no jobs; once approved it runs as attempt 2 (§5.1, §13).
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "normalized"
+            write_model(model)
+            je = job(AUTH, 5, 2, 52, "postgres", SHA_E)
+            t_e = "2026-11-03T14:00:00Z"
+            runs = RUNS + [dict(run(AUTH, 5, 1, t_e), conclusion="action_required"), run(AUTH, 5, 2, t_e)]
+            write_jsonl(model / "runs.jsonl", runs)
+            write_jsonl(model / "jobs.jsonl", JOBS + [je])
+            write_jsonl(model / "results.jsonl", RESULTS + [result(je, "TestModels", "fail", 3, unit=MODELS)])
+            write_jsonl(model / "packages.jsonl", PACKAGES + [package(je, API, 4000, 2), package(je, MODELS, 3000, 3)])
+            write_jsonl(model / "changes.jsonl", CHANGES + [change(AUTH, SHA_E, t_e, [5])])
+            sels = selections() + [selection(AUTH, SHA_E, t_e, GO_UNITS, [MODELS])]
+            report = replay(model, FLAKY, sels, load_config())
+        e = {r["tested_sha"]: r for r in report["changes"]}[SHA_E]
+        self.assertEqual(report["excluded"], {"cancelled": 1})
+        self.assertEqual((e["baseline_ms"], e["saved_ms"]), (7000, 4000))
+        self.assertEqual(e["real_failures"], [key(AUTH, SHA_E, "postgres", MODELS, "TestModels")])
+        self.assertEqual(e["escaped"], [])
+
+    def test_run_without_any_job_is_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "normalized"
+            write_model(model)
+            t_e = "2026-11-03T14:00:00Z"
+            write_jsonl(model / "runs.jsonl", RUNS + [dict(run(AUTH, 5, 1, t_e), conclusion="action_required")])
+            write_jsonl(model / "changes.jsonl", CHANGES + [change(AUTH, SHA_E, t_e, [5])])
+            sels = selections() + [selection(AUTH, SHA_E, t_e, GO_UNITS, [])]
+            report = replay(model, FLAKY, sels, load_config())
+        self.assertEqual(report["excluded"], {"cancelled": 1, "no_first_attempt": 1})
 
     def test_missing_selection_and_foreign_flaky_report_are_errors(self):
         with self.assertRaises(ReplayError):
