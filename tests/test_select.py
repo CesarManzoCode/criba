@@ -75,14 +75,14 @@ def sha(c: str) -> str:
     return c * 40
 
 
-def change(repo, tested_sha, t, files, truncated=False):
+def change(repo, tested_sha, t, files, truncated=False, base_sha=None):
     entries = []
     for f in files:
         name, status = f if isinstance(f, tuple) else (f, "modified")
         entries.append({"filename": name, "previous_filename": None, "status": status})
     return {
-        "base_sha": None,
-        "event": "push",
+        "base_sha": base_sha,
+        "event": "pull_request" if base_sha else "push",
         "files": sorted(entries, key=lambda e: e["filename"]),
         "files_truncated": truncated,
         "head_sha": tested_sha,
@@ -282,6 +282,67 @@ class SelectTest(unittest.TestCase):
         # inferred passes count and neither is a failure of change a.
         self.assertEqual(reasons(at_d), {})
 
+    def test_files_of_an_unverified_base_count_as_changed(self):
+        base, other = sha("b"), sha("o")
+        jb = done(job(AUTH, 1, 1, 11, "postgres", base), "2026-11-03T11:00:00Z")
+        jo = done(job(AUTH, 2, 1, 21, "orioledb", other), "2026-11-03T11:30:00Z")
+        jb2 = done(job(AUTH, 1, 1, 12, "orioledb", base), "2026-11-03T12:30:00Z")
+        changes = [
+            change(AUTH, base, "2026-11-03T10:00:00Z", ["internal/models/models.go", "internal/storage/new_test.go"]),
+            change(AUTH, other, "2026-11-03T10:30:00Z", ["README.md"]),
+            # Nothing of the base finished.
+            change(AUTH, sha("1"), "2026-11-03T10:05:00Z", ["CHANGELOG.md"], base_sha=base),
+            # The base finished in postgres, but orioledb is known and missing.
+            change(AUTH, sha("2"), "2026-11-03T12:00:00Z", ["CHANGELOG.md"], base_sha=base),
+            # Verified in every (variant, partition) seen: nothing inherited.
+            change(AUTH, sha("3"), "2026-11-03T13:00:00Z", ["CHANGELOG.md"], base_sha=base),
+        ]
+        rows = self.run_select(changes, [jb, jo, jb2])
+        inherited = {
+            "internal/api": ["base:imports:internal/models"],
+            "internal/models": ["base:changed_package"],
+            "internal/storage": ["base:changed_package"],
+        }
+        self.assertEqual(reasons(rows[sha("1")]), inherited)
+        self.assertIn("internal/storage", rows[sha("1")]["universe"])
+        self.assertEqual(reasons(rows[sha("2")]), inherited)
+        self.assertEqual(reasons(rows[sha("3")]), {})
+
+    def test_unverified_base_run_all_and_unknown_base(self):
+        base = sha("b")
+        changes = [
+            change(AUTH, base, "2026-11-03T10:00:00Z", ["go.mod"]),
+            change(AUTH, sha("1"), "2026-11-03T10:05:00Z", ["CHANGELOG.md"], base_sha=base),
+            # A base that is not an earlier change gives nothing.
+            change(AUTH, sha("2"), "2026-11-03T10:06:00Z", ["CHANGELOG.md"], base_sha=sha("9")),
+        ]
+        rows = self.run_select(changes)
+        self.assertTrue(rows[sha("1")]["run_all"])
+        self.assertEqual(reasons(rows[sha("1")]), {u: ["base:run_all:go.mod"] for u in GO_UNITS})
+        self.assertEqual(reasons(rows[sha("2")]), {})
+
+    def test_failures_of_the_base_before_t_are_selected(self):
+        base = sha("b")
+        jb = done(job(AUTH, 1, 1, 11, "postgres", base), "2026-11-03T11:00:00Z")
+        jb2 = done(job(AUTH, 1, 2, 12, "postgres", base), "2026-11-03T13:30:00Z")
+        results = [
+            result(jb, "TestHook", "fail", 1, unit="internal/hooks"),
+            result(jb, "TestSMS", "fail", 2, unit="internal/sms"),
+            result(jb2, "TestSMS", "pass", 2, unit="internal/sms"),
+        ]
+        changes = [
+            change(AUTH, base, "2026-11-03T10:00:00Z", ["README.md"]),
+            change(AUTH, sha("1"), "2026-11-03T12:00:00Z", ["CHANGELOG.md"], base_sha=base),
+            change(AUTH, sha("2"), "2026-11-03T14:00:00Z", ["CHANGELOG.md"], base_sha=base),
+        ]
+        rows = self.run_select(changes, [jb, jb2], results)
+        self.assertEqual(
+            reasons(rows[sha("1")]),
+            {"internal/hooks": [f"base_failure:{base}"], "internal/sms": [f"base_failure:{base}"]},
+        )
+        # TestSMS passed in the base at 13:30: it is no longer a failure.
+        self.assertEqual(reasons(rows[sha("2")]), {"internal/hooks": [f"base_failure:{base}"]})
+
     def test_select_change_refuses_the_future(self):
         cfg = load_config()[AUTH]
         t = parse_time("2026-11-03T10:00:00Z")
@@ -326,6 +387,9 @@ class CheckSelectionTest(unittest.TestCase):
                 change(AUTH, sha("c"), "2026-11-03T14:00:00Z", [shared, "internal/storage/db.go"]),
                 change(AUTH, sha("e"), "2026-11-03T15:00:00Z", ["go.mod"]),
                 change(RT, sha("2"), "2026-11-24T10:00:00Z", ["lib/realtime/tenants.ex", ("test/realtime/new_test.exs", "added")]),
+                # Pull requests on base a: unverified at 10:30, verified at 12:00.
+                change(AUTH, sha("p"), "2026-11-03T10:30:00Z", ["CHANGELOG.md"], base_sha=sha("a")),
+                change(AUTH, sha("q"), "2026-11-03T12:00:00Z", ["CHANGELOG.md"], base_sha=sha("a")),
             ],
             [ja],
             [result(ja, "TestHook", "fail", 1, unit="internal/hooks")],
@@ -367,6 +431,20 @@ class CheckSelectionTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("own units not selected", proc.stdout)
         self.assertIn("run_all without the whole universe", proc.stdout)
+        self.assertIn("failing_changes: 2", proc.stdout)
+
+    def test_missing_unit_of_the_base_fails(self):
+        rows = json.loads(json.dumps(self.rows))
+        p = next(r for r in rows if r["tested_sha"] == sha("p"))
+        self.assertIn("internal/api", [s["unit"] for s in p["selected"]])
+        p["selected"] = [s for s in p["selected"] if s["unit"] != "internal/api"]
+        q = next(r for r in rows if r["tested_sha"] == sha("q"))
+        self.assertEqual(q["selected"], [{"reasons": [f"base_failure:{sha('a')}"], "unit": "internal/hooks"}])
+        q["selected"] = []
+        proc = self.check(rows)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(f"{sha('p')}: own units not selected: ['internal/api']", proc.stdout)
+        self.assertIn(f"{sha('q')}: failing units of the base not selected: ['internal/hooks']", proc.stdout)
         self.assertIn("failing_changes: 2", proc.stdout)
 
     def test_unit_from_the_future_fails(self):

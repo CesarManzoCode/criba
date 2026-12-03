@@ -22,7 +22,16 @@ Usage: check_selection.py <normalized> <selections>
   `lib/x/y.ex` if it is in the universe;
 - `run_all` is true when a changed file matches a `run_all` glob or
   `files_truncated` is true, and `run_all` implies selecting the whole
-  universe.
+  universe;
+- base of a pull request: the earlier change (`t' < t`) whose `tested_sha`
+  is the `base_sha`. While it is not verified at `t` (a usable job of its
+  commit finished before `t` for every `(variant, partition)` of the
+  repository's jobs finished before `t`), its files count as changed files
+  for the three checks above. Every unit with an identity that failed
+  without a pass in the base commit and the same variant, in usable jobs
+  finished before `t`, is selected; a pass inferred between ExUnit jobs
+  counts only if a job of the same partition finished before `t` fails the
+  identity.
 
 It prints each failing change with its problems and exits with 0 only if
 there is none, with 1 otherwise or when an input cannot be read.
@@ -38,6 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent.parent / "criba.toml"
+UNUSABLE = {"carried_over", "cancelled", "no_log", "no_test_results", "truncated", "mass_failure"}
 
 
 def model_dir(path: Path) -> Path:
@@ -85,7 +95,9 @@ def unit_of(language: str, path: str) -> str:
     return parent(path) if language == "go" else path
 
 
-def problems_of(change: dict, sel: dict, repo_cfg: dict, tree: dict, results_before: set) -> list[str]:
+def problems_of(
+    change: dict, sel: dict, repo_cfg: dict, tree: dict, results_before: set, base: dict | None = None, base_failed: set = frozenset()
+) -> list[str]:
     language = repo_cfg["language"]
     test_glob = repo_cfg["test_glob"]
     problems = []
@@ -109,7 +121,11 @@ def problems_of(change: dict, sel: dict, repo_cfg: dict, tree: dict, results_bef
 
     allowed = {unit_of(language, f) for f in tree.get("files") or [] if glob_match(test_glob, f)}
     allowed |= results_before
-    files = change["files"]
+    files = list(change["files"])
+    truncated = bool(change["files_truncated"])
+    if base is not None:
+        files += base["files"]
+        truncated = truncated or bool(base["files_truncated"])
     for entry in files:
         if glob_match(test_glob, entry["filename"]):
             allowed.add(unit_of(language, entry["filename"]))
@@ -136,8 +152,11 @@ def problems_of(change: dict, sel: dict, repo_cfg: dict, tree: dict, results_bef
     missing = sorted(must - selected)
     if missing:
         problems.append(f"own units not selected: {missing}")
+    missing = sorted(base_failed - selected)
+    if missing:
+        problems.append(f"failing units of the base not selected: {missing}")
 
-    expect_all = bool(change["files_truncated"]) or any(
+    expect_all = truncated or any(
         glob_match(g, entry["filename"]) for g in repo_cfg["run_all"] for entry in files
     )
     if expect_all and not sel["run_all"]:
@@ -145,6 +164,31 @@ def problems_of(change: dict, sel: dict, repo_cfg: dict, tree: dict, results_bef
     if sel["run_all"] and selected != universe_set:
         problems.append(f"run_all without the whole universe: {len(selected)} of {len(universe_set)}")
     return problems
+
+
+def base_verified(tested_sha: str, done_before: list[dict], usable: set) -> bool:
+    """A usable job of `tested_sha` finished before `t` for every `(variant,
+    partition)` of the jobs finished before `t`."""
+    mine = {
+        (j["variant"], j["partition"])
+        for j in done_before
+        if j["tested_sha"] == tested_sha and (j["repo"], j["job_id"]) in usable
+    }
+    return bool(mine) and {(j["variant"], j["partition"]) for j in done_before} <= mine
+
+
+def base_failures(rows: list[tuple], finished: dict, t: datetime) -> set:
+    """Units with an identity that fails without a pass in the base commit,
+    from usable jobs finished before `t`."""
+    rows = [row for row in rows if row[0] in finished and finished[row[0]] < t]
+    failing = {(partition, ident) for _job, partition, ident, result, _between in rows if result == "fail"}
+    fails, passes = set(), set()
+    for _job, partition, ident, result, between in rows:
+        if result == "fail":
+            fails.add(ident)
+        elif not between or (partition, ident) in failing:
+            passes.add(ident)
+    return {ident[1] for ident in fails - passes} - {None, "?"}
 
 
 def main(argv: list[str]) -> int:
@@ -167,18 +211,31 @@ def main(argv: list[str]) -> int:
     for j in jobs:
         if j.get("completed_at"):
             finished[(j["repo"], j["job_id"])] = instant(j["completed_at"])
-    # Streamed: only the units of each job are kept, the whole results.jsonl
-    # does not fit in the 1 GiB of CONTRACT §1 as dicts.
+    by_id = {(j["repo"], j["job_id"]): j for j in jobs}
+    usable = {key for key, j in by_id.items() if not UNUSABLE & set(j["flags"])}
+    base_shas = {(c["repo"], c["base_sha"]) for c in changes if c.get("base_sha")}
+    # Streamed: only the units of each job and the outcomes of base commits
+    # are kept, the whole results.jsonl does not fit in the 1 GiB of
+    # CONTRACT §1 as dicts.
     units_by_job: dict[tuple, set] = {}
+    base_rows: dict[tuple, list[tuple]] = {}
     try:
         with open(directory / "results.jsonl", encoding="utf-8") as f:
             for line in f:
                 if line.strip():
                     r = json.loads(line)
-                    units_by_job.setdefault((r["repo"], r["job_id"]), set()).add(r["unit"])
+                    job_key = (r["repo"], r["job_id"])
+                    units_by_job.setdefault(job_key, set()).add(r["unit"])
+                    if (r["repo"], r["tested_sha"]) in base_shas and job_key in usable and r["result"] in ("fail", "pass"):
+                        between = bool(r["inferred"]) and r["retry_attempt"] == 1
+                        ident = (r["variant"], r["unit"], r["name"], r["subtest"])
+                        base_rows.setdefault((r["repo"], r["tested_sha"]), []).append(
+                            (job_key, r["partition"], ident, r["result"], between)
+                        )
     except (OSError, json.JSONDecodeError) as e:
         print(f"FAIL: cannot read the inputs: {e}")
         return 1
+    by_sha = {(c["repo"], c["tested_sha"]): c for c in changes}
 
     by_change: dict[tuple, list[dict]] = {}
     for sel in selections:
@@ -202,11 +259,17 @@ def main(argv: list[str]) -> int:
             continue
         t = instant(change["t"])
         before = set()
+        done_before = []
         for job_key, done in finished.items():
             if job_key[0] == change["repo"] and done < t:
                 before |= units_by_job.get(job_key, set())
+                done_before.append(by_id[job_key])
+        base = by_sha.get((change["repo"], change.get("base_sha")))
+        if base is not None and (instant(base["t"]) >= t or base_verified(base["tested_sha"], done_before, usable)):
+            base = None
+        failed = base_failures(base_rows.get((change["repo"], change.get("base_sha")), []), finished, t)
         try:
-            problems = problems_of(change, found[0], repo_cfg, trees.get(change["repo"]) or {}, before)
+            problems = problems_of(change, found[0], repo_cfg, trees.get(change["repo"]) or {}, before, base, failed)
         except (KeyError, TypeError, AttributeError) as e:
             problems = [f"malformed selection: {e!r}"]
         if problems:

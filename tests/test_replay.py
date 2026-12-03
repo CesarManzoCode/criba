@@ -225,6 +225,13 @@ class ReplayTest(unittest.TestCase):
         # Only attempt 1 counts: models and storage were not selected.
         self.assertEqual((b["baseline_ms"], b["saved_ms"]), (8000, 4000))
 
+    def test_flaky_in_another_variant_is_not_a_real_failure(self):
+        flaky = dict(FLAKY, flaky=FLAKY["flaky"] + [flaky_entry(AUTH, MODELS, "TestModels", "orioledb")])
+        report = replay(self.model, flaky, selections(), load_config())
+        b = next(r for r in report["changes"] if r["tested_sha"] == SHA_B)
+        self.assertEqual((b["real_failures"], b["escaped"]), ([], []))
+        self.assertEqual(report["totals"]["changes_with_real_failure"], 1)
+
     def test_exunit_saving_by_variant_with_integer_division(self):
         d = self.rows[SHA_D]
         # pg15: (10000 + 5001) * 2 // 3 = 10000; pg17: 7000 * 2 // 3 = 4666.

@@ -178,15 +178,15 @@ def render_replay(replay_report: dict) -> str:
         "## Qué es cada cifra",
         "",
         "- Un **cambio** es un commit probado de un repositorio. Se recorren en orden de su instante `t` (la creación de su "
-        "primera ejecución) y, para cada uno, criba elige pruebas usando solo sus archivos cambiados, un árbol del repositorio "
-        "anterior a la ventana y los jobs terminados antes de `t`.",
+        "primera ejecución) y, para cada uno, criba elige pruebas usando solo sus archivos cambiados (en un PR, también los de su "
+        "base si aún no estaba verificada), un árbol del repositorio anterior a la ventana y los jobs terminados antes de `t`.",
         "- Un cambio **se reproduce** si el primer intento de su primera ejecución tiene jobs de prueba completos en cada variante; "
         "los demás se excluyen y se cuentan por motivo.",
         "- **Tiempo sin selección**: en Go, la suma de las duraciones de paquete que imprime `go test` en todos los jobs de ese "
         "intento; en ExUnit, la suma de los tiempos `Finished in` de todas las particiones.",
         "- **Tiempo ahorrado**: en Go, las duraciones de los paquetes no elegidos; en ExUnit, por variante, el tiempo de la suite "
         "por la fracción de archivos de prueba no elegidos (ExUnit no da tiempo por prueba).",
-        "- **Falla real**: una prueba de nivel superior que en un cambio y una variante falla sin pasar nunca y no es intermitente. "
+        "- **Falla real**: una prueba de nivel superior que en un cambio y una variante falla sin pasar nunca y no es intermitente en ninguna variante. "
         "**Escapa** si su unidad no fue elegida: la selección la habría dejado pasar.",
         "- **Tasa de escape**: cambios con alguna falla escapada entre cambios con alguna falla real.",
         "",

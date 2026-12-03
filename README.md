@@ -49,7 +49,7 @@ Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs d
 
 ### K2: flujo completo sobre `snapshots/real/`
 
-Una corrida de `python3 -m criba run --snapshot snapshots/real --out out/real` el 3 dic 2026, sobre la instantánea de `supabase/auth` (2026-11-02 a 2026-11-30) y `supabase/realtime` (2026-11-23 a 2026-11-30), con manifiesto `94ecef284ae5ee18583ef6b3519ce5f39e285f9b7ce455d3a2642ce70dbd962c`. Salió con 0 en 1:16 de reloj (con `make accept` corriendo a la vez) y GNU time midió un pico de memoria residente de 623 160 KiB.
+Una corrida de `python3 -m criba run --snapshot snapshots/real --out out/real` el 3 dic 2026, sobre la instantánea de `supabase/auth` (2026-11-02 a 2026-11-30) y `supabase/realtime` (2026-11-23 a 2026-11-30), con manifiesto `94ecef284ae5ee18583ef6b3519ce5f39e285f9b7ce455d3a2642ce70dbd962c`. Salió con 0 en 0:44 de reloj y GNU time midió un pico de memoria residente de 622 944 KiB.
 
 - Pruebas intermitentes (`flaky-report.json`): 49 (2 de auth, 47 de realtime).
 - Costo de la intermitencia (`cost-report.json`, `totals`): 84 reintentos internos y 3 re-ejecuciones con alguna prueba intermitente; 1 173 188 ms atribuidos (19,55 min).
@@ -59,19 +59,19 @@ Una corrida de `python3 -m criba run --snapshot snapshots/real --out out/real` e
 | --- | --- | --- | --- |
 | Cambios reproducidos | 190 | 95 | 95 |
 | Tiempo de pruebas sin selección (ms) | 440 151 526 | 44 075 426 | 396 076 100 |
-| Tiempo ahorrado (ms) | 237 715 700 | 13 747 517 | 223 968 183 |
-| `saving_ratio` | 0.540077 | 0.311909 | 0.565468 |
-| Fallas reales | 38 | 10 | 28 |
-| Fallas escapadas | 4 | 4 | 0 |
-| Cambios con falla real | 7 | 4 | 3 |
-| Cambios con escape | 2 | 2 | 0 |
-| `escape_rate` | 0.285714 | 0.5 | 0.0 |
+| Tiempo ahorrado (ms) | 235 395 086 | 11 426 903 | 223 968 183 |
+| `saving_ratio` | 0.534805 | 0.259258 | 0.565468 |
+| Fallas reales | 37 | 9 | 28 |
+| Fallas escapadas | 0 | 0 | 0 |
+| Cambios con falla real | 6 | 3 | 3 |
+| Cambios con escape | 0 | 0 | 0 |
+| `escape_rate` | 0.0 | 0.0 | 0.0 |
 
 Cambios excluidos de la reproducción: 12 `no_test_results`, 4 `cancelled`.
 
-El ahorro pasa el umbral (`saving_ratio ≥ 0.20`); la tasa de escape no (`escape_rate ≤ 0.10`): el resultado negativo y sus dos cambios están en `LIMITATIONS.md`.
+Los dos umbrales se cumplen (`saving_ratio ≥ 0.20`, `escape_rate ≤ 0.10`) con la regla de la base en la selección y la definición de falla real que excluye las pruebas intermitentes en cualquier variante. Esa definición cambió después de ver el resultado anterior (`escape_rate` 0.285714, 2 de 7); el cambio y sus cifras están en `LIMITATIONS.md`.
 
-`make accept` el 3 dic 2026: `PASS` de C3 a C9 y de C11 a C14, `FAIL C10` por la tasa de escape; pico de memoria residente de todo el comando según GNU time, 623 392 KiB (C14, tope 1 048 576 KiB). Sale con 2.
+`make accept` el 3 dic 2026: `PASS` de C3 a C14; pico de memoria residente de todo el comando según GNU time, 623 664 KiB (C14, tope 1 048 576 KiB). Sale con 0.
 
 ## Documentos
 

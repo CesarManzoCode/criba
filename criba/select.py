@@ -26,6 +26,14 @@ with `completed_at < t`:
    changed file with this one. A pass inferred between ExUnit jobs counts
    only if a job of its commit, variant and partition that finished before
    `t` fails the identity, so a later failing job cannot add it.
+6. Base of a pull request: the base is the earlier change (`t' < t`) whose
+   `tested_sha` is the change's `base_sha`. It is verified at `t` when, for
+   every `(variant, partition)` of the repository's jobs finished before
+   `t`, a usable job of its commit with that pair finished before `t`.
+   While it is not verified, its files count as changed files of this
+   change: rules 1-5 apply to them with the reason prefixed by `base:`
+   (co-failure skips the base itself). Every unit with a failure of the
+   base commit, counted as in rule 5, is selected (`base_failure:<sha>`).
 
 Renamed files are read under both `filename` and `previous_filename` for
 `run_all` and the structural rules; co-failure compares `filename` only.
@@ -71,6 +79,9 @@ class PastJob:
     # that finished before `t` fails the identity.
     inferred: frozenset = frozenset()
     partition: int | None = None
+    tested_sha: str | None = None
+    variant: str | None = None
+    usable: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +155,20 @@ def _dependents(tree: dict, directory: str) -> set[str]:
     return seen
 
 
+def base_of(change: dict, past: Past) -> dict | None:
+    """The earlier change whose `tested_sha` is the base of `change`."""
+    if not change.get("base_sha"):
+        return None
+    return next((c for c in past.changes if c["tested_sha"] == change["base_sha"]), None)
+
+
+def verified(tested_sha: str, past: Past) -> bool:
+    """A usable job of `tested_sha` finished for every `(variant,
+    partition)` of the jobs finished before `t`."""
+    mine = {(j.variant, j.partition) for j in past.jobs if j.usable and j.tested_sha == tested_sha}
+    return bool(mine) and {(j.variant, j.partition) for j in past.jobs} <= mine
+
+
 def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None, past: Past) -> dict:
     """The selection of `change` at instant `t` from data before `t` only."""
     for job in past.jobs:
@@ -154,14 +179,19 @@ def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None,
             raise SelectError(f"{change['tested_sha']}: a change at or after t was given")
     tree = tree or {}
     test_glob = glob_regex(cfg.test_glob)
-    files = change["files"]
+    # Each source of changed files with the prefix of its reasons.
+    sources = [("", change)]
+    base = base_of(change, past)
+    if base is not None and not verified(base["tested_sha"], past):
+        sources.append(("base:", base))
 
     universe = {_test_unit(cfg, f) for f in tree.get("files") or [] if test_glob.match(f)}
     for job in past.jobs:
         universe |= job.units
-    for entry in files:
-        if entry.get("status") != "removed" and test_glob.match(entry["filename"]):
-            universe.add(_test_unit(cfg, entry["filename"]))
+    for _prefix, source in sources:
+        for entry in source["files"]:
+            if entry.get("status") != "removed" and test_glob.match(entry["filename"]):
+                universe.add(_test_unit(cfg, entry["filename"]))
     universe -= NOT_UNITS
 
     reasons: dict[str, set[str]] = {}
@@ -171,42 +201,45 @@ def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None,
             reasons.setdefault(unit, set()).add(reason)
 
     run_all = set()
-    if change["files_truncated"]:
-        run_all.add("run_all:files_truncated")
     globs = [(g, glob_regex(g)) for g in cfg.run_all]
-    for entry in files:
-        for path in _paths(entry):
-            run_all.update(f"run_all:{g}" for g, rx in globs if rx.match(path))
+    for prefix, source in sources:
+        if source["files_truncated"]:
+            run_all.add(f"{prefix}run_all:files_truncated")
+        for entry in source["files"]:
+            for path in _paths(entry):
+                run_all.update(f"{prefix}run_all:{g}" for g, rx in globs if rx.match(path))
     if run_all:
         for unit in universe:
             for reason in run_all:
                 add(unit, reason)
 
     if cfg.language == "go":
-        for entry in files:
-            for path in _paths(entry):
-                if not path.endswith(".go"):
-                    continue
-                d = go_dir(path)
-                add(d, "changed_package")
-                if not test_glob.match(path):
-                    for unit in _dependents(tree, d):
-                        add(unit, f"imports:{d}")
+        for prefix, source in sources:
+            for entry in source["files"]:
+                for path in _paths(entry):
+                    if not path.endswith(".go"):
+                        continue
+                    d = go_dir(path)
+                    add(d, f"{prefix}changed_package")
+                    if not test_glob.match(path):
+                        for unit in _dependents(tree, d):
+                            add(unit, f"{prefix}imports:{d}")
     else:
         by_module: dict[str, set[str]] = {}
         for test_file, modules in (tree.get("ex_refs") or {}).items():
             for module in modules:
                 by_module.setdefault(module, set()).add(test_file)
         ex_defs = tree.get("ex_defs") or {}
-        for entry in files:
-            for path in _paths(entry):
-                if test_glob.match(path):
-                    add(path, "changed_test_file")
-                elif _is_lib_ex(path):
-                    add(mirror_of(path), f"mirror:{path}")
-                    for module in ex_defs.get(path) or []:
-                        for test_file in by_module.get(module, ()):
-                            add(test_file, f"references:{module}")
+        for prefix, source in sources:
+            for entry in source["files"]:
+                for path in _paths(entry):
+                    if test_glob.match(path):
+                        add(path, f"{prefix}changed_test_file")
+                    elif _is_lib_ex(path):
+                        add(mirror_of(path), f"{prefix}mirror:{path}")
+                        for module in ex_defs.get(path) or []:
+                            for test_file in by_module.get(module, ()):
+                                add(test_file, f"{prefix}references:{module}")
 
     fails, passes = set(), set()
     for job in past.jobs:
@@ -220,16 +253,20 @@ def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None,
         tested_sha, _variant, unit, _name, _subtest = key
         if unit not in NOT_UNITS:
             failed_units.setdefault(tested_sha, set()).add(unit)
-    mine = {entry["filename"] for entry in files}
-    for other in past.changes:
-        if other["tested_sha"] == change["tested_sha"]:
-            continue
-        units = failed_units.get(other["tested_sha"])
-        if not units:
-            continue
-        for shared in mine.intersection(e["filename"] for e in other["files"]):
-            for unit in units:
-                add(unit, f"cofailure:{shared}")
+    for prefix, source in sources:
+        mine = {entry["filename"] for entry in source["files"]}
+        for other in past.changes:
+            if other["tested_sha"] in (change["tested_sha"], source["tested_sha"]):
+                continue
+            units = failed_units.get(other["tested_sha"])
+            if not units:
+                continue
+            for shared in mine.intersection(e["filename"] for e in other["files"]):
+                for unit in units:
+                    add(unit, f"{prefix}cofailure:{shared}")
+    if change.get("base_sha"):
+        for unit in failed_units.get(change["base_sha"], ()):
+            add(unit, f"base_failure:{change['base_sha']}")
 
     return {
         "repo": change["repo"],
@@ -276,6 +313,9 @@ def _past_jobs(jobs: list[dict], results: list[dict]) -> dict[str, list[PastJob]
                 passes=frozenset(passes),
                 inferred=frozenset(inferred),
                 partition=j.get("partition"),
+                tested_sha=j["tested_sha"],
+                variant=j["variant"],
+                usable=usable,
             )
         )
     for repo_jobs in out.values():

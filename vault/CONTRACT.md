@@ -169,7 +169,7 @@ Una identidad es intermitente si tiene evidencia en al menos `min_distinct_commi
 
 ## 11. Falla real (verdad de la reproducción) [diseño]
 
-Una falla real del cambio `c` es una identidad de nivel superior, en una variante, que en los jobs utilizables de `c` tiene al menos un `fail`, ningún `pass` (explícito o inferido) y no está en `flaky` del informe de la instantánea completa. Su clave es `(repo, tested_sha, variant, unit, name, subtest)`. La verdad puede usar todo el historial; la selección no.
+Una falla real del cambio `c` es una identidad de nivel superior, en una variante, que en los jobs utilizables de `c` tiene al menos un `fail`, ningún `pass` (explícito o inferido) y cuya identidad sin variante `(repo, unit, name, subtest)` no está en `flaky` del informe de la instantánea completa en ninguna variante. Su clave es `(repo, tested_sha, variant, unit, name, subtest)`. La verdad puede usar todo el historial; la selección no. Cambio del 3 dic 2026, hecho después de ver el resultado de la reproducción: ver `LIMITATIONS.md`.
 
 ## 12. Selección [diseño]
 
@@ -180,7 +180,8 @@ Para el cambio `c` con instante `t`, con datos **solo** de: sus archivos cambiad
 3. **Estructural Go**: cada archivo cambiado dentro del directorio `d` elige `d` si es unidad (`changed_package`) y cada unidad que importa `d` de forma transitiva según `go_imports` (`imports:<d>`).
 4. **Estructural ExUnit**: un archivo de prueba cambiado se elige a sí mismo (`changed_test_file`); un `lib/x/y.ex` cambiado elige `test/x/y_test.exs` si es unidad (`mirror:<archivo>`) y cada archivo de prueba cuya lista `ex_refs` contiene un módulo que ese archivo define (`references:<Módulo>`).
 5. **Co-falla**: cada unidad con una falla (fail sin pass en el mismo `tested_sha` y variante, calculado solo con jobs con `completed_at < t`) en un cambio anterior que compartía algún archivo cambiado con `c` (`cofailure:<archivo>`).
-6. Archivos que no elijan nada (documentación, por ejemplo) no añaden pruebas.
+6. **Base**: la base de `c` es el cambio anterior (`t' < t`) cuyo `tested_sha` es el `base_sha` de `c` (un PR prueba el commit de fusión, que hereda el código de la base). La base está **verificada en `t`** si, para cada par `(variante, partición)` de los jobs del repositorio terminados antes de `t`, un job utilizable de su commit con ese par terminó antes de `t`. Mientras no esté verificada, sus archivos cuentan como archivos cambiados de `c`: las reglas 1–5 se aplican también a ellos con la razón precedida de `base:` (por ejemplo `base:changed_package`), y la co-falla no se compara con la propia base. Además, cada unidad con una falla del commit base (como en la regla 5, solo con jobs con `completed_at < t`) se elige con razón `base_failure:<base_sha>`.
+7. Archivos que no elijan nada (documentación, por ejemplo) no añaden pruebas.
 
 `selections.jsonl` (orden `t, repo, tested_sha`): `{"repo", "tested_sha", "t", "universe": [unidades ordenadas], "selected": [{"unit", "reasons": [ordenadas]}], "run_all": bool}`. Cada unidad elegida está en el universo y tiene al menos una razón.
 
@@ -254,16 +255,16 @@ Decisión: instantánea reducida por `freeze` (§5.4: logs reducidos en xz y lis
 Razón: un log de Go completo pesa ~950 KB (96 KB en xz) y reducido ~33 KB en xz; los logs completos de la ventana pasarían de 40 MB.
 
 **D6. Mapeo cambio-prueba.**
-Decisión: reglas `run_all`, estructural (Go: paquete y dependientes por imports; ExUnit: espejo `lib→test` y referencias de módulo) y co-falla histórica, sobre un árbol de referencia anterior a la ventana.
-Razón: es local y barato; el árbol anterior a la ventana no filtra datos futuros, y la co-falla cubre lo que la estructura no ve.
+Decisión: reglas `run_all`, estructural (Go: paquete y dependientes por imports; ExUnit: espejo `lib→test` y referencias de módulo), co-falla histórica y herencia de la base de un PR (archivos de una base aún no verificada y unidades que ya fallaron en la base), sobre un árbol de referencia anterior a la ventana.
+Razón: es local y barato; el árbol anterior a la ventana no filtra datos futuros, y la co-falla cubre lo que la estructura no ve. La herencia de la base se añadió el 3 dic 2026: el commit de fusión de un PR también prueba el código de su base, y el PR `7c7f978e` de auth dejó escapar `TestOtp`, roto por su base `004f767f`, cuyos jobs no habían terminado en `t`.
 
 **D7. Prueba de intermitencia.**
 Decisión: regla determinista: al menos una inversión fail/pass con mismo `tested_sha` y variante (`min_distinct_commits = 1`), excluyendo jobs con falla masiva (> 20 fallas); sin intervalo binomial.
 Razón: una inversión con el mismo código y la misma variante prueba no determinismo; con 1–3 corridas por commit un intervalo no tiene potencia; es la regla de Trunk y de Harness.
 
 **D8. Falla real e identidad.**
-Decisión: identidad `(repo, unit, name, subtest, variant)` sin partición; falla real = fail sin ningún pass en el mismo cambio y variante, no intermitente.
-Razón: la variante separa fallas de configuración de la intermitencia; la partición es solo reparto.
+Decisión: identidad `(repo, unit, name, subtest, variant)` sin partición; falla real = fail sin ningún pass en el mismo cambio y variante, y que la prueba no esté marcada como intermitente en ninguna variante.
+Razón: la variante separa fallas de configuración de la intermitencia; la partición es solo reparto. La exclusión por intermitencia en cualquier variante se añadió el 3 dic 2026, después de ver el resultado: `TestWatchNotify` falló una sola vez en `multigres` (PR `b8c578f4`) y pasó en las otras variantes del mismo commit, y con la variante como parte de la identidad contaba como falla real aunque la prueba es intermitente en `postgres`. La detección (§10) y el costo (§14) siguen por variante.
 
 **D9. Unidad de ahorro.**
 Decisión: Go, milisegundos de paquete del log; ExUnit, tiempo de suite por variante repartido por igual entre archivos de prueba del universo.

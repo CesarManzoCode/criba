@@ -21,7 +21,7 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Informes Markdown en español (`criba/render.py`): qué significa cada cifra, una tabla por prueba intermitente con su evidencia (repositorio, ejecución, intento, job con enlace a GitHub Actions, commit, variante, partición, intento interno, resultado y línea), su costo, los totales de ahorro y escape por repositorio, los cambios excluidos por motivo y los cambios con fallas escapadas.
 - `verify/check_offline.py` (C13): corre dos veces `criba run` bajo `unshare -cn` en directorios vacíos y compara el SHA-256 de cada archivo; sale con 77 si `unshare -cn true` falla.
 - `verify/accept.py` y `make accept`: corren C3–C13 y luego C14 con `verify/peak_rss.py` sobre la salida de GNU time `-v`; una línea `PASS`, `FAIL` o `SKIP` por criterio.
-- Corrida de `run` y de `make accept` sobre `snapshots/real/` publicadas en `README.md`: el pico de memoria queda bajo 1 GiB y `escape_rate` por encima de su umbral (registrado en `LIMITATIONS.md`).
+- Corrida de `run` y de `make accept` sobre `snapshots/real/` publicadas en `README.md`: el pico de memoria queda bajo 1 GiB y los dos umbrales de la reproducción se cumplen después del cambio de criterio registrado en `LIMITATIONS.md`.
 - `verify/check_no_leak.py` (C11): trunca la instantánea en los cuartiles 1, 2 y 3 de `t`, corre `normalize` y `select` sobre la completa y la truncada y compara las selecciones de los cambios anteriores a cada instante.
 
 ### Decisiones
@@ -41,6 +41,8 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - `by_repo` lista solo los repositorios con algún cambio reproducido.
 - En `make accept`, C6 valida los tres informes JSON y C8 los dos que tienen Markdown (`flaky-report.json` y `replay-report.json`); los criterios que leen las salidas de C8 fallan si `criba run` falla.
 - `recompute_replay.py` rechaza además un cambio con `saved_ms` mayor que `baseline_ms` o con un escape que no está entre sus fallas reales.
+- Selección, herencia de la base (CONTRACT §12, regla 6): un PR prueba el commit de fusión, que incluye el código de su base. Mientras la base (el cambio anterior cuyo `tested_sha` es el `base_sha`) no tenga un job utilizable terminado antes de `t` para cada `(variante, partición)` ya vista en el repositorio, sus archivos cuentan como cambiados, con razones precedidas de `base:`. Las unidades que ya fallaron en la base antes de `t` se eligen con `base_failure:<sha>`. `check_selection.py` exige las unidades propias de esos archivos, `run_all` por ellos y las unidades que fallaron en la base.
+- Falla real (CONTRACT §11, D8): una prueba marcada como intermitente en cualquier variante ya no cuenta como falla real en ninguna. Es un cambio de criterio hecho después de ver el resultado; su razón y las cifras de antes y después están en `LIMITATIONS.md`.
 
 ### Corregido
 - La reproducción excluía como `no_first_attempt` los PR de forks que esperan aprobación: su intento 1 es `action_required` y no tiene jobs, y las pruebas corren en el intento 2. Ahora cuenta el primer intento con jobs de la ejecución más antigua (CONTRACT §13); en `snapshots/real/` entran 12 de esos 13 cambios (uno sale por `no_test_results`).

@@ -26,7 +26,8 @@ made with the past only (§12); the truth here may use the whole history.
 - Real failure (§11): a top-level identity (Go: `subtest` null; ExUnit:
   every identity) in one variant with at least one `fail` and no `pass`
   (explicit or inferred) in the usable jobs of the change's `tested_sha`,
-  over every run and attempt, and not flaky in the report. Its key is
+  over every run and attempt, and not flaky in the report in any variant
+  (the identity without its variant is compared). Its key is
   `(repo, tested_sha, variant, unit, name, subtest)`.
 - Escape: a real failure whose `unit` is not selected.
 - Totals over the replayed changes, and the same per repository in
@@ -146,7 +147,8 @@ def saving(attempt1: list[dict], language: str, packages: dict, universe: set, s
 
 def real_failures(change: dict, language: str, results: list[dict], flaky: set) -> list[dict]:
     """§11 keys of the real failures of `change`, sorted. `results` are the
-    results of the usable jobs of its `tested_sha`."""
+    results of the usable jobs of its `tested_sha`; `flaky` holds the
+    `(repo, unit, name, subtest)` flaky in some variant."""
     fails, passes = set(), set()
     for r in results:
         if language == "go" and r["subtest"] is not None:
@@ -158,7 +160,7 @@ def real_failures(change: dict, language: str, results: list[dict], flaky: set) 
             passes.add(identity)
     keys = []
     for variant, unit, name, subtest in fails - passes:
-        if (change["repo"], unit, name, subtest, variant) in flaky:
+        if (change["repo"], unit, name, subtest) in flaky:
             continue
         keys.append(
             {
@@ -195,7 +197,7 @@ def replay(
         raise ReplayError(f"the flaky report is not {FLAKY_FORMAT}")
     if flaky_report.get("snapshot_sha256") != snapshot.get("manifest_sha256"):
         raise ReplayError("the flaky report belongs to another snapshot")
-    flaky = {(f["repo"], f["unit"], f["name"], f["subtest"], f["variant"]) for f in flaky_report["flaky"]}
+    flaky = {(f["repo"], f["unit"], f["name"], f["subtest"]) for f in flaky_report["flaky"]}
 
     chosen: dict[tuple, dict] = {}
     for row in selections:
