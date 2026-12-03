@@ -20,7 +20,7 @@ make accept                                  # todos los criterios sin red, con 
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | terminada |
 | K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | Cerrada |
-| K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | en curso |
+| K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | Cerrada |
 
 ### K1: instantánea real (`snapshots/real/`)
 
@@ -46,6 +46,18 @@ Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs d
   - `snapshots/real/` válida y con re-ejecuciones y reintentos internos;
   - `normalize` determinista sobre `snapshots/real/`.
 - `snapshots/real/` pesa 21 551 209 bytes, bajo el tope de 30 MiB.
+
+### K2 (medidos en la verificación del cierre)
+
+- `make check`: 219 pruebas, todas pasan.
+- Los 13 criterios de salida de K2 pasan:
+  - historial sintético con las intermitentes sembradas, exactas (C5);
+  - informe de intermitencia válido contra su esquema y con evidencia verificada contra el modelo (C6, C7);
+  - flujo completo `run` sobre `snapshots/real/` (C8);
+  - selección con razones (C9), totales de la reproducción recalculados y umbrales (C10), selección sin datos futuros (C11);
+  - costo recalculado (C12), dos corridas sin red con los mismos SHA-256 (C13), `make accept` en un clon limpio (C14);
+  - informes Markdown presentes y `verify/` independiente de criba.
+- Los criterios de K0 y K1 siguen pasando.
 
 ### K2: flujo completo sobre `snapshots/real/`
 
