@@ -20,7 +20,7 @@ make accept                                  # todos los criterios sin red, con 
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | terminada |
 | K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | Cerrada |
-| K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | pendiente |
+| K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | en curso |
 
 ### K1: instantánea real (`snapshots/real/`)
 
@@ -47,7 +47,29 @@ Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs d
   - `normalize` determinista sobre `snapshots/real/`.
 - `snapshots/real/` pesa 21 551 209 bytes, bajo el tope de 30 MiB.
 
-Los resultados de intermitencia, selección, ahorro y escape se publican aquí al cerrar K2.
+### K2: flujo completo sobre `snapshots/real/`
+
+Una corrida de `python3 -m criba run --snapshot snapshots/real --out out/real` el 2 dic 2026, sobre la instantánea de `supabase/auth` (2026-11-02 a 2026-11-30) y `supabase/realtime` (2026-11-23 a 2026-11-30), con manifiesto `94ecef284ae5ee18583ef6b3519ce5f39e285f9b7ce455d3a2642ce70dbd962c`. Salió con 0 en 37,69 s.
+
+- Pruebas intermitentes (`flaky-report.json`): 49 (2 de auth, 47 de realtime).
+- Costo de la intermitencia (`cost-report.json`, `totals`): 84 reintentos internos y 3 re-ejecuciones con alguna prueba intermitente; 1 173 188 ms atribuidos (19,55 min).
+- Reproducción (`replay-report.json`, `totals`):
+
+| Cifra | Total | `supabase/auth` | `supabase/realtime` |
+| --- | --- | --- | --- |
+| Cambios reproducidos | 178 | 89 | 89 |
+| Tiempo de pruebas sin selección (ms) | 411 753 177 | 41 455 077 | 370 298 100 |
+| Tiempo ahorrado (ms) | 233 052 740 | 12 759 401 | 220 293 339 |
+| `saving_ratio` | 0.566001 | 0.307789 | 0.594908 |
+| Fallas reales | 14 | 7 | 7 |
+| Fallas escapadas | 4 | 4 | 0 |
+| Cambios con falla real | 5 | 3 | 2 |
+| Cambios con escape | 2 | 2 | 0 |
+| `escape_rate` | 0.4 | 0.666667 | 0.0 |
+
+Cambios excluidos de la reproducción: 13 `no_first_attempt`, 11 `no_test_results`, 4 `cancelled`.
+
+El ahorro pasa el umbral (`saving_ratio ≥ 0.20`); la tasa de escape no (`escape_rate ≤ 0.10`). En la misma corrida GNU time midió un pico de memoria residente de 1 814 168 KiB, por encima del tope de 1 GiB. Ambos resultados negativos están en `LIMITATIONS.md`. `make accept` no se corrió en este mini sprint.
 
 ## Documentos
 

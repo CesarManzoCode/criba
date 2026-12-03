@@ -1,7 +1,7 @@
 """Command line of criba (CONTRACT §3).
 
-Exit codes: 0 success, 1 error, 2 wrong usage (also for commands not
-implemented yet), 77 when `download` has no token or no network.
+Exit codes: 0 success, 1 error, 2 wrong usage, 77 when `download` has no
+token or no network.
 """
 
 import argparse
@@ -21,6 +21,7 @@ from criba.github import Client, GitHubError, NetworkError
 from criba.normalize import NormalizeError, normalize
 from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
+from criba.render import render_flaky, render_replay
 from criba.replay import ReplayError, replay
 from criba.select import SelectError, select
 
@@ -248,6 +249,53 @@ def _cmd_cost(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_run(args, stdout, stderr) -> int:
+    """normalize, detect, select, replay and cost in one process, then the
+    Markdown reports, all into `--out` (CONTRACT §3)."""
+    out = Path(args.out)
+    model = out / "normalized"
+    step = "normalize"
+    try:
+        normalize(args.snapshot, model)
+        step = "detect"
+        flaky = detect(model)
+        snap.write_json(out / "flaky-report.json", flaky)
+        step = "select"
+        selections = select(model)
+        snap.write_atomic(out / "selections.jsonl", "".join(snap.dumps_json(r) for r in selections).encode("utf-8"))
+        step = "replay"
+        replay_report = replay(model, flaky, selections)
+        snap.write_json(out / "replay-report.json", replay_report)
+        step = "cost"
+        cost_report = cost(model, flaky)
+        snap.write_json(out / "cost-report.json", cost_report)
+        step = "render"
+        snap.write_atomic(out / "flaky-report.md", render_flaky(flaky, cost_report).encode("utf-8"))
+        snap.write_atomic(out / "replay-report.md", render_replay(replay_report).encode("utf-8"))
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    except (
+        NormalizeError,
+        DetectError,
+        SelectError,
+        ReplayError,
+        CostError,
+        snap.SnapshotError,
+        OSError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        ValueError,
+        lzma.LZMAError,
+    ) as e:
+        print(f"criba: run: {step}: {e}", file=stderr)
+        return EXIT_ERROR
+    summary = {"cost": cost_report["totals"], "flaky": len(flaky["flaky"]), "replay": replay_report["totals"]}
+    stdout.write(snap.dumps_json(summary))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -274,5 +322,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_replay(args, stdout, stderr)
     if args.command == "cost":
         return _cmd_cost(args, stdout, stderr)
+    if args.command == "run":
+        return _cmd_run(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE
