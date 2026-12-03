@@ -14,5 +14,6 @@ Lo que criba no demuestra. Ningún otro archivo repite esta lista.
 - **Pocas fallas reales.** En ventanas cortas hay pocos cambios con fallas reales; la tasa de escape se calcula sobre ese número pequeño.
 - **No se reejecutan las suites de Supabase.** No se verifica una selección corriendo las pruebas; todo se mide contra el historial.
 - **Memoria medida por proceso.** GNU time informa el máximo de memoria residente del proceso más grande, no la suma de procesos simultáneos; el flujo corre sus pasos en serie.
+- **La instantánea real pasa del tope de 30 MiB.** `snapshots/real/` pesa 32 738 936 bytes (31,22 MiB) en archivos; el contrato (§5.4, D5) fija 30 MiB como máximo. Casi todo el exceso son listas de jobs de realtime (12,54 MiB en el manifiesto), que `freeze` copia sin reducir. No se cambió la ventana ni el límite; la prueba de tamaño falla hasta que se resuelva.
 - **La descarga completa de 90 días es lenta.** Con 5000 solicitudes por hora, realtime (unas 25 solicitudes por ejecución) tarda horas.
 - **Comprensibilidad de los informes (C15)** requiere juicio humano y no está demostrada por ningún chequeo.

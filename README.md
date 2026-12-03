@@ -19,8 +19,19 @@ make accept                                  # todos los criterios sin red, con 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | terminada |
-| K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | pendiente |
+| K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | en curso |
 | K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | pendiente |
+
+### K1: instantánea real (`snapshots/real/`)
+
+Conteos de objetos que lista `snapshots/real/manifest.json`:
+
+| Repositorio | Ventana | Ejecuciones | Intentos (`run_attempt > 1`) | Jobs | Logs |
+| --- | --- | --- | --- | --- | --- |
+| `supabase/auth` | 2026-11-02 a 2026-11-30 | 165 | 173 (8) | 345 | 345 |
+| `supabase/realtime` | 2026-11-23 a 2026-11-30 | 107 | 116 (9) | 2781 | 2404 |
+
+Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs de prueba ejecutados, reducidos por `freeze`. La instantánea pesa 32 738 936 bytes (31,22 MiB) en archivos; ver `LIMITATIONS.md`.
 
 ## Resultados
 

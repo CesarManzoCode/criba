@@ -1,0 +1,1 @@
+{"base_sha":null,"files":[{"filename":"rollcall/test/rollcall/convergence_test.exs","previous_filename":null,"status":"added"},{"filename":"rollcall/test/support/in_memory_transport.ex","previous_filename":null,"status":"modified"}],"files_truncated":false,"head_sha":"7d8be2fb5adf9db21e644fd031fa2507199605b6","tested_sha":"7d8be2fb5adf9db21e644fd031fa2507199605b6"}

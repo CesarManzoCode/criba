@@ -13,6 +13,7 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Parser de `go test -v` y comando `parse-log --lang go`: resultados por prueba y subprueba con su paquete y duración, duración por paquete y marcas `truncated`, `no_test_results` y `mass_failure`; tolera marca de tiempo, BOM, secuencias ANSI y salida de linters intercalada.
 - Comando `normalize`: escribe `runs.jsonl`, `jobs.jsonl`, `results.jsonl`, `changes.jsonl`, `tree.json` y `snapshot.json` leyendo la instantánea solo por su manifiesto y comprobando el SHA-256 de cada objeto; variante y partición del nombre del job, commit probado del log, marcas de job de §7 y aprobados inferidos entre jobs de ExUnit del mismo commit, variante y partición.
 - Datos fijos de Go: cuatro logs reales de `supabase/auth` con dorados escritos por una extracción independiente (`fixtures/README.md`) y `verify/compare_golden.py` para compararlos con `parse-log`.
+- Instantánea real congelada `snapshots/real/`: `supabase/auth` (2026-11-02 a 2026-11-30) y `supabase/realtime` (2026-11-23 a 2026-11-30), reducida por `freeze`, con su prueba `tests/test_real_snapshot.py`.
 
 ### Decisiones
 - Python con solo la biblioteca estándar.
