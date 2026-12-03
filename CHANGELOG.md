@@ -6,6 +6,14 @@ Cambios y decisiones de criba por versión, en términos del producto.
 
 ### Añadido
 - Historial sintético determinista `fixtures/synthetic/` (generador, instantánea versionada y `seeded.json`) con intermitentes por `same_commit`, `rerun_pass` y `retry_pass`, fallas deterministas, fallas de una sola variante y fallas de jobs cancelados o con falla masiva que no deben contar.
+- Comando `detect`: escribe `flaky-report.json` (`criba-flaky/1`) con las identidades intermitentes y su evidencia `retry_pass`, `rerun_pass` o `same_commit`, tomada solo de jobs utilizables; cada evidencia cita las observaciones `pass` y `fail` que la sostienen. Acepta como `--normalized` la carpeta `normalized/` o la que la contiene.
+- Esquema `schemas/flaky-report.schema.json` (JSON Schema 2020-12, todos los objetos cerrados).
+- Verificadores sin dependencias: `verify/jsonschema_lite.py` (subconjunto de C6), `verify/validate_schema.py` y `verify/check_seeded.py` (C5: compara lo marcado con `seeded.json`).
+
+### Decisiones
+- En cada entrada de `flaky`, `commits` es el número de `tested_sha` distintos con evidencia, y `fail_count` y `pass_count` cuentan todas las observaciones `fail` y `pass` de la identidad en jobs utilizables.
+- Un `pass` en un intento anterior seguido de un `fail` en un intento posterior de la misma ejecución cuenta como `same_commit` (no es `rerun_pass`, pero sí es inversión en el mismo commit).
+- `jsonschema_lite` rechaza el esquema si usa una palabra clave fuera del subconjunto, en vez de ignorarla.
 
 ## [Sin publicar] — K1: ingesta
 

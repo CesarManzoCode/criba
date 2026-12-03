@@ -12,6 +12,7 @@ from pathlib import Path
 
 from criba import snapshot as snap
 from criba.config import ConfigError, load_config
+from criba.detect import DetectError, detect
 from criba.download import download, parse_time
 from criba.freeze import freeze
 from criba.github import Client, GitHubError, NetworkError
@@ -49,10 +50,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--snapshot", required=True)
     p.add_argument("--out", required=True)
 
-    for name in ("detect", "select"):
-        p = sub.add_parser(name)
-        p.add_argument("--normalized", required=True)
-        p.add_argument("--out", required=True)
+    p = sub.add_parser("detect", help="write flaky-report.json")
+    p.add_argument("--normalized", required=True)
+    p.add_argument("--out", required=True)
+
+    p = sub.add_parser("select")
+    p.add_argument("--normalized", required=True)
+    p.add_argument("--out", required=True)
 
     p = sub.add_parser("replay")
     p.add_argument("--normalized", required=True)
@@ -182,6 +186,17 @@ def _cmd_normalize(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_detect(args, stdout, stderr) -> int:
+    try:
+        report = detect(args.normalized)
+        snap.write_json(Path(args.out), report)
+    except (DetectError, OSError, KeyError) as e:
+        print(f"criba: detect: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json({"flaky": len(report["flaky"])}))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -200,5 +215,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_parse_log(args, stdout, stderr)
     if args.command == "normalize":
         return _cmd_normalize(args, stdout, stderr)
+    if args.command == "detect":
+        return _cmd_detect(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE
