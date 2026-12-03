@@ -19,7 +19,7 @@ make accept                                  # todos los criterios sin red, con 
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, plan | terminada |
-| K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | en curso |
+| K1 | Ingesta: descarga, parsers Go y ExUnit, modelo normalizado, instantánea real congelada | Cerrada |
 | K2 | Análisis: intermitencia con evidencia, costo, selección, reproducción, flujo sin red | pendiente |
 
 ### K1: instantánea real (`snapshots/real/`)
@@ -35,7 +35,19 @@ Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs d
 
 ## Resultados
 
-Todavía no hay resultados medidos. Se publican aquí al cerrar K2.
+### K1 (medidos en la verificación del cierre)
+
+- `make check`: 105 pruebas, todas pasan.
+- Los 8 criterios de salida de K1 pasan:
+  - descarga real de ambos repositorios con manifiesto SHA-256 (C1);
+  - segunda descarga sin objetos nuevos (C2);
+  - salida 77 sin token o sin red;
+  - parsers de Go (C3) y ExUnit (C4) iguales a sus dorados sobre los logs reales; la comparación falla con un dorado alterado;
+  - `snapshots/real/` válida y con re-ejecuciones y reintentos internos;
+  - `normalize` determinista sobre `snapshots/real/`.
+- `snapshots/real/` pesa 21 551 209 bytes, bajo el tope de 30 MiB.
+
+Los resultados de intermitencia, selección, ahorro y escape se publican aquí al cerrar K2.
 
 ## Documentos
 
