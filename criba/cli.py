@@ -21,6 +21,7 @@ from criba.github import Client, GitHubError, NetworkError
 from criba.normalize import NormalizeError, normalize
 from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
+from criba.select import SelectError, select
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -56,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--normalized", required=True)
     p.add_argument("--out", required=True)
 
-    p = sub.add_parser("select")
+    p = sub.add_parser("select", help="write selections.jsonl")
     p.add_argument("--normalized", required=True)
     p.add_argument("--out", required=True)
 
@@ -199,6 +200,20 @@ def _cmd_detect(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_select(args, stdout, stderr) -> int:
+    try:
+        rows = select(args.normalized)
+        snap.write_atomic(Path(args.out), "".join(snap.dumps_json(r) for r in rows).encode("utf-8"))
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    except (SelectError, OSError, KeyError, TypeError, ValueError) as e:
+        print(f"criba: select: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json({"changes": len(rows)}))
+    return EXIT_OK
+
+
 def _cmd_cost(args, stdout, stderr) -> int:
     try:
         flaky = json.loads(Path(args.flaky).read_text(encoding="utf-8"))
@@ -231,6 +246,8 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_normalize(args, stdout, stderr)
     if args.command == "detect":
         return _cmd_detect(args, stdout, stderr)
+    if args.command == "select":
+        return _cmd_select(args, stdout, stderr)
     if args.command == "cost":
         return _cmd_cost(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)

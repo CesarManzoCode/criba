@@ -12,12 +12,17 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Comando `cost`: escribe `cost-report.json` (`criba-cost/1`) con los reintentos internos, las re-ejecuciones y los milisegundos atribuibles a cada prueba intermitente y en total, con el reparto exacto de §14 (`C // k` y 1 ms más a las primeras `C % k` identidades en orden). Esquema `schemas/cost-report.schema.json`.
 - `verify/check_evidence.py` (C7): comprueba cada evidencia de `flaky-report.json` contra `results.jsonl` y `jobs.jsonl` sin usar el código del detector, e imprime las evidencias falsas y las pruebas marcadas sin evidencia.
 - `verify/recompute_cost.py` (C12): recalcula el costo de forma independiente y lo compara exacto, por prueba y en totales.
+- Comando `select`: escribe `selections.jsonl` con, para cada cambio en orden de `t`, el universo de unidades de prueba y las elegidas con sus razones (`run_all:<glob>`, `run_all:files_truncated`, `changed_package`, `imports:<dir>`, `changed_test_file`, `mirror:<archivo>`, `references:<Módulo>`, `cofailure:<archivo>`), usando solo los archivos cambiados, el índice de referencia y los jobs terminados antes de `t`. La función que decide un cambio rechaza cualquier dato posterior a `t`.
+- `verify/check_selection.py` (C9): comprueba cada selección contra el modelo normalizado y `criba.toml` sin usar el código de criba, e imprime los cambios que incumplen alguna regla.
 
 ### Decisiones
 - En cada entrada de `flaky`, `commits` es el número de `tested_sha` distintos con evidencia, y `fail_count` y `pass_count` cuentan todas las observaciones `fail` y `pass` de la identidad en jobs utilizables.
 - Un `pass` en un intento anterior seguido de un `fail` en un intento posterior de la misma ejecución cuenta como `same_commit` (no es `rerun_pass`, pero sí es inversión en el mismo commit).
 - `jsonschema_lite` rechaza el esquema si usa una palabra clave fuera del subconjunto, en vez de ignorarla.
 - El costo cuenta los resultados de todos los jobs, tengan o no banderas: mide tiempo gastado por CI, no observaciones. Los jobs arrastrados no suman tiempo ni cuentan como reintento; un `duration_ms` nulo suma 0.
+- En Go, solo los archivos `.go` cambiados eligen su paquete; un archivo de prueba (`_test.go`) elige su paquete pero no a sus dependientes, porque nadie lo importa.
+- El universo toma las unidades de resultados de cualquier job terminado antes de `t`, tenga o no banderas; la co-falla cuenta solo fallas de jobs utilizables. `?` no es unidad.
+- Un archivo renombrado se lee con su nombre nuevo y el anterior para `run_all` y las reglas estructurales; la co-falla compara solo el nombre nuevo.
 - Un reintento o una re-ejecución sin identidades fallidas (por ejemplo, el intento anterior no tiene ningún `fail`) no reparte costo y no se cuenta.
 - `per_test` del costo lista todas las identidades del informe de intermitencia, también las de costo 0.
 - `check_evidence.py` cuenta una prueba como marcada sin evidencia si sus evidencias válidas cubren menos `tested_sha` distintos que `params.min_distinct_commits`.
