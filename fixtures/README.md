@@ -43,7 +43,7 @@ c5c0a93bc1f1401628e2ec79801d169d55380bd9e4836ff37c8c30c51c1f8f68  138410421703.l
 
 ### Dorados
 
-`go/golden.sh ID VARIANTE` (GNU sed, grep y awk, `LC_ALL=C`) quita el BOM, la marca de tiempo y las secuencias ANSI; se queda con las líneas de resultado (`--- PASS|FAIL|SKIP: <nombre> (<s>s)`) y las de paquete (`ok`/`FAIL` del módulo con duración); y asigna a cada resultado el paquete de la siguiente línea de paquete. Los resultados sin línea de paquete al final se descartan. Escapa `"` y `\` de los nombres (hay subpruebas como `TestParse/vuln_"01"_is_malformed`).
+`go/golden.sh ID VARIANTE` (GNU sed, grep y awk, `LC_ALL=C`) quita el BOM, la marca de tiempo y las secuencias ANSI; se queda con las líneas de resultado (`--- PASS|FAIL|SKIP: <nombre> (<s>s)`, o sin la duración cuando GitHub enmascaró el final de la línea como secreto: `--- PASS: TestExtractBearerTokenCaseInsensitive/***` aparece en los tres logs con pruebas y da `duration_ms` null) y las de paquete (`ok`/`FAIL` del módulo con duración); y asigna a cada resultado el paquete de la siguiente línea de paquete. Los resultados sin línea de paquete al final se descartan. Escapa `"` y `\` de los nombres (hay subpruebas como `TestParse/vuln_"01"_is_malformed`).
 
 ```sh
 sh fixtures/go/golden.sh 133354826021 orioledb
@@ -59,16 +59,16 @@ Contenido de `go/golden.sh`:
 # Independent golden extraction (fixtures/README.md). Usage, from the repository root: golden.sh JOB_ID VARIANT
 xz -dc "fixtures/go/$1.log.xz" \
 | LC_ALL=C sed -E '1s/^\xEF\xBB\xBF//; s/^[^ ]+Z //; s/\x1B\[[0-9;?]*[A-Za-z]//g' \
-| LC_ALL=C grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP): [^ ]+ \([0-9]+\.[0-9]+s\)$|^(ok|FAIL)[[:space:]]+github\.com/supabase/auth[^[:space:]]*[[:space:]]+[0-9.]+s$' \
+| LC_ALL=C grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP): [^ ]+( \([0-9]+\.[0-9]+s\))?$|^(ok|FAIL)[[:space:]]+github\.com/supabase/auth[^[:space:]]*[[:space:]]+[0-9.]+s$' \
 | LC_ALL=C awk -v variant="$2" -v mod="github.com/supabase/auth" '
   BEGIN { n = 0 }
   $1 == "---" {
     result = tolower(substr($2, 1, length($2) - 1)); name = $3
     gsub(/[\\"]/, "\\\\&", name)
-    secs = substr($4, 2, length($4) - 3)
+    ms = ($4 == "") ? "null" : int(substr($4, 2, length($4) - 3) * 1000 + 0.5)
     slash = index(name, "/")
     subtest = slash ? "\"" substr(name, slash + 1) "\"" : "null"
-    head[n] = "{\"duration_ms\":" int(secs * 1000 + 0.5) ",\"name\":\"" name "\",\"result\":\"" result "\",\"subtest\":" subtest ",\"unit\":\""
+    head[n] = "{\"duration_ms\":" ms ",\"name\":\"" name "\",\"result\":\"" result "\",\"subtest\":" subtest ",\"unit\":\""
     tail[n++] = "\",\"variant\":\"" variant "\"}"
     next
   }
@@ -79,12 +79,12 @@ xz -dc "fixtures/go/$1.log.xz" \
   }' > "fixtures/go/$1.golden.jsonl"
 ```
 
-Resultado: 2541, 2481, 2579 y 0 registros. El de 138410422301 está vacío.
+Resultado: 2542, 2482, 2580 y 0 registros. El de 138410422301 está vacío.
 
 ### Revisión contra el log
 
-- El número de registros de cada dorado es igual al número de líneas del log que contienen `--- (PASS|FAIL|SKIP)` y casan con la expresión de §8.1 (`grep -cE`), así que ningún resultado quedó sin paquete.
-- Cada log de las pruebas tiene una línea `--- (PASS|FAIL|SKIP)` que **no** casa: `--- PASS: TestExtractBearerTokenCaseInsensitive/***`, donde GitHub enmascaró un secreto y se comió la duración. No es un registro (ver `LIMITATIONS.md`).
+- El número de registros de cada dorado es igual al número de líneas del log que contienen `--- (PASS|FAIL|SKIP): ` (`grep -cE`), así que ningún resultado quedó sin paquete.
+- Cada log de las pruebas tiene una línea `--- PASS: TestExtractBearerTokenCaseInsensitive/***`, donde GitHub enmascaró un secreto y se comió la duración. Es un registro con ese nombre, `subtest` `***` y `duration_ms` null (§8.1; ver `LIMITATIONS.md`).
 - Fallas, comparadas a mano con el log: en 133354826021, `TestWatchNotify` (10.04 s), `TestWatchNotify/PollerFallbackOnAddDirError` (9.62 s) y `TestWatchNotify/EndToEnd` (0.04 s), en `internal/reloader` (`FAIL github.com/supabase/auth/internal/reloader 11.778s`); en 125959204220, `TestWatchNotify` (0.51 s) y `TestWatchNotify/BrokenWatcher` (0.02 s), en `internal/reloader`. 138410421703 no tiene `fail`.
 - 138410422301 corre `make -j4 release-test`: `staticcheck` falla con `exit code 2` antes de cualquier `go test`, y el log no tiene líneas de resultado.
 

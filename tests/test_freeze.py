@@ -16,6 +16,16 @@ SLUG = "supabase__auth"
 TS = b"2026-11-14T10:00:00.1234567Z "
 SHA = b"3f1c2a9d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"
 
+JOB = {
+    "completed_at": "2026-11-14T10:05:00Z",
+    "conclusion": "failure",
+    "id": 10,
+    "name": "Test / Postgres",
+    "started_at": "2026-11-14T10:00:00Z",
+    "status": "completed",
+    "steps": [{"conclusion": "failure", "name": "Run make test", "number": 4, "status": "completed"}],
+}
+
 # (kept, line content without timestamp)
 GO_LOG = [
     (True, b"##[group]Run actions/checkout@v5"),
@@ -111,7 +121,7 @@ class FreezeTest(unittest.TestCase):
         store = snap.Snapshot(self.src)
         store.set_repo(REPO, "2026-11-02T00:00:00Z", "2026-11-30T00:00:00Z", "a" * 40)
         store.put_json(snap.run_key(SLUG, 1, 1), REPO, "https://api.github.com/r/1", {"id": 1})
-        store.put_json(snap.jobs_key(SLUG, 1, 1), REPO, "https://api.github.com/j/1", {"jobs": []})
+        store.put_json(snap.jobs_key(SLUG, 1, 1), REPO, "https://api.github.com/j/1", {"jobs": [JOB], "total_count": 1})
         store.put_json(snap.changes_key(SLUG, SHA.decode()), REPO, "https://api.github.com/c", {"files": []})
         store.put_json(snap.tree_key(SLUG, "a" * 40), REPO, "https://api.github.com/t", {"files": ["go.mod"]})
         self.go_text, self.go_expected = _log(GO_LOG)
@@ -139,7 +149,7 @@ class FreezeTest(unittest.TestCase):
             data = (self.out / entry["path"]).read_bytes()
             self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest(), key)
             self.assertEqual(entry["bytes"], len(data), key)
-            if entry["kind"] != "log":
+            if entry["kind"] not in ("log", "jobs"):
                 self.assertEqual(entry, source[key])
                 self.assertNotIn("source_sha256", entry)
                 self.assertEqual(data, (self.src / key).read_bytes())
@@ -154,6 +164,11 @@ class FreezeTest(unittest.TestCase):
         store = snap.Snapshot(self.out)
         self.assertEqual(store.read_log(snap.log_key(SLUG, 10)), self.go_expected)
         self.assertEqual(store.read_log(snap.log_key(SLUG, 11)), self.ex_expected)
+
+    def test_jobs_lose_steps_only(self):
+        freeze(self.src, self.out)
+        job = {k: v for k, v in JOB.items() if k != "steps"}
+        self.assertEqual(snap.Snapshot(self.out).read_json(snap.jobs_key(SLUG, 1, 1)), {"jobs": [job], "total_count": 1})
 
     def test_deterministic(self):
         freeze(self.src, self.out)
@@ -179,7 +194,7 @@ class FreezeTest(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         code = cli.main(["freeze", "--from", str(self.src), "--out", str(self.out)], env={}, stdout=stdout, stderr=stderr)
         self.assertEqual(code, 0, stderr.getvalue())
-        self.assertEqual(json.loads(stdout.getvalue()), {"objects": 6, "slim": 2})
+        self.assertEqual(json.loads(stdout.getvalue()), {"objects": 6, "slim": 3})
         code = cli.main(["freeze", "--from", str(self.src), "--out", str(self.out)], env={}, stdout=io.StringIO(), stderr=stderr)
         self.assertEqual(code, 1)
 

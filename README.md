@@ -31,7 +31,7 @@ Conteos de objetos que lista `snapshots/real/manifest.json`:
 | `supabase/auth` | 2026-11-02 a 2026-11-30 | 165 | 173 (8) | 345 | 345 |
 | `supabase/realtime` | 2026-11-23 a 2026-11-30 | 107 | 116 (9) | 2781 | 2404 |
 
-Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs de prueba ejecutados, reducidos por `freeze`. La instantánea pesa 32 738 936 bytes (31,22 MiB) en archivos; ver `LIMITATIONS.md`.
+Jobs son todos los de las listas de jobs de cada intento; logs son los de jobs de prueba ejecutados, reducidos por `freeze`. Las listas de jobs van sin el campo `steps` de cada job, que `freeze` quita. La instantánea pesa 21 551 209 bytes (20,55 MiB) en archivos.
 
 ## Resultados
 

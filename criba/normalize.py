@@ -297,7 +297,7 @@ class _Normalizer:
                 {
                     "base_sha": first["base_sha"],
                     "event": events[(repo, first_run)],
-                    "files": (obj.get("files") or []) if obj is not None else [],
+                    "files": sorted(obj.get("files") or [], key=lambda f: f["filename"]) if obj is not None else [],
                     "files_truncated": bool(obj.get("files_truncated")) if obj is not None else True,
                     "head_sha": first["head_sha"],
                     "repo": repo,

@@ -9,7 +9,10 @@ parallel by `make -j`, test output, workflow lines) are ignored.
 - A result line `--- PASS|FAIL|SKIP: <name> (<s>s)`, with any indentation,
   is pending until the next package line `ok  <pkg> <s>s` or
   `FAIL <pkg> <s>s` (with `-p 1` packages run one after another); the
-  package gives the `unit` of every pending result.
+  package gives the `unit` of every pending result. GitHub's secret
+  masking can replace the end of a result line with `***`
+  (`--- PASS: TestX/***`): such a line is still a result, with the name as
+  printed and `duration_ms` null.
 - Results still pending at the end of the log are dropped and the job is
   `truncated`. A log without any result line is `no_test_results`.
 - More than 20 failed top-level tests (no subtest) make the job
@@ -24,7 +27,7 @@ MASS_FAILURE_THRESHOLD = 20
 
 _TIMESTAMP = re.compile(r"^\S+Z ")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_RESULT = re.compile(r"^(\s*)--- (PASS|FAIL|SKIP): (\S+) \((\d+\.\d+)s\)$")
+_RESULT = re.compile(r"^(\s*)--- (PASS|FAIL|SKIP): (\S+)(?: \((\d+\.\d+)s\))?$")
 _PACKAGE = re.compile(r"^(ok|FAIL)\s+(\S+)\s+(\d+(?:\.\d+)?)s(?:\s.*)?$")
 _NO_TEST_FILES = re.compile(r"^\?\s+(\S+)\s+\[no test files\]$")
 
@@ -111,7 +114,7 @@ def parse_go_log(text: bytes | str, variant: str, go_module: str, partition: int
             subtest = name.split("/", 1)[1] if "/" in name else None
             pending.append(
                 {
-                    "duration_ms": seconds_to_ms(m.group(4)),
+                    "duration_ms": seconds_to_ms(m.group(4)) if m.group(4) else None,
                     "inferred": False,
                     "log_line": number,
                     "name": name,

@@ -1,12 +1,15 @@
 """Reduced snapshot (CONTRACT §5.4).
 
-`freeze` copies every object of a snapshot as is, except the logs: each log
-keeps only the lines the parsers and the change detection read, byte for
-byte and in order. A reduced log's manifest entry has `slim: true` and
-`source_sha256`, the SHA-256 of the stored full log object (the `sha256` of
-its entry in the source manifest). A log that is already slim is copied.
+`freeze` copies every object of a snapshot as is, except the logs and the
+jobs lists: each log keeps only the lines the parsers and the change
+detection read, byte for byte and in order; each jobs list loses the
+`steps` of every job, which criba never reads. A reduced object's manifest
+entry has `slim: true` and `source_sha256`, the SHA-256 of the stored full
+object (the `sha256` of its entry in the source manifest). An object that is
+already slim is copied.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -84,6 +87,22 @@ def reduce_log(text: bytes) -> bytes:
     return b"".join(lines[i] for i in kept_line_numbers(text))
 
 
+def reduce_jobs(data: bytes) -> bytes:
+    """A stored jobs list without the `steps` of each job."""
+    obj = json.loads(data)
+    for job in obj.get("jobs") or []:
+        job.pop("steps", None)
+    return snap.dumps_json(obj).encode("utf-8")
+
+
+def _reduce_log_object(data: bytes) -> bytes:
+    return snap.compress_log(reduce_log(snap.decompress_log(data)))
+
+
+# Manifest kind -> reduction of a stored object of that kind.
+_REDUCERS = {"log": _reduce_log_object, "jobs": reduce_jobs}
+
+
 def freeze(source: Path | str, out: Path | str) -> dict:
     """Write the reduced copy of snapshot `source` into `out`; returns the
     manifest written. `out` must not hold a snapshot already."""
@@ -99,8 +118,8 @@ def freeze(source: Path | str, out: Path | str) -> dict:
     for key in sorted(src.objects):
         entry = dict(src.objects[key])
         data = src.read_bytes(key)
-        if entry["kind"] == "log" and not entry.get("slim"):
-            data = snap.compress_log(reduce_log(snap.decompress_log(data)))
+        if entry["kind"] in _REDUCERS and not entry.get("slim"):
+            data = _REDUCERS[entry["kind"]](data)
             entry["slim"] = True
             entry["source_sha256"] = entry["sha256"]
             entry["sha256"] = snap.sha256_bytes(data)

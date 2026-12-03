@@ -73,6 +73,25 @@ class ParseGoTest(unittest.TestCase):
             ],
         )
 
+    def test_masked_result_line(self):
+        # Real line of job 133354826021: GitHub masked the end of the line as a secret.
+        text = _log(
+            "--- PASS: TestExtractBearerTokenCaseInsensitive (0.00s)",
+            "    --- PASS: TestExtractBearerTokenCaseInsensitive/***",
+            "    --- PASS: TestExtractBearerTokenCaseInsensitive/bearer (0.00s)",
+            "PASS",
+            "ok  \tgithub.com/supabase/auth/internal/api\t1.000s",
+        )
+        log = parse_go_log(text, "orioledb", MODULE)
+        self.assertEqual(
+            _brief(log),
+            [
+                ("internal/api", "TestExtractBearerTokenCaseInsensitive", None, "pass", 0),
+                ("internal/api", "TestExtractBearerTokenCaseInsensitive/***", "***", "pass", None),
+                ("internal/api", "TestExtractBearerTokenCaseInsensitive/bearer", "bearer", "pass", 0),
+            ],
+        )
+
     def test_skip(self):
         text = _log(
             "=== RUN   TestIndexWorker/TestConcurrentWorkers",
@@ -189,12 +208,6 @@ class ParseGoTest(unittest.TestCase):
         log = parse_go_log(_log(*lines), "postgres", MODULE)
         self.assertEqual(log.top_level_failures, 20)
         self.assertFalse(log.mass_failure)
-
-    def test_masked_line_is_not_a_result(self):
-        text = _log("    --- PASS: TestExtractBearerTokenCaseInsensitive/***", "ok  \tgithub.com/supabase/auth/internal/a\t1.000s")
-        log = parse_go_log(text, "postgres", MODULE)
-        self.assertEqual(log.results, [])
-        self.assertEqual(log.flags, ["no_test_results"])
 
     def test_helpers(self):
         self.assertEqual(seconds_to_ms("10.04"), 10040)

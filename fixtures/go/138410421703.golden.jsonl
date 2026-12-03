@@ -124,6 +124,7 @@
 {"duration_ms":0,"name":"TestAuth/TestRequireAuthenticationOAuthClientSession/OAuth_client_token_is_allowed_on_OAuth_client_endpoints","result":"pass","subtest":"TestRequireAuthenticationOAuthClientSession/OAuth_client_token_is_allowed_on_OAuth_client_endpoints","unit":"internal/api","variant":"orioledb"}
 {"duration_ms":0,"name":"TestAuth/TestRequireAuthenticationOAuthClientSession/Regular_session_token_is_allowed","result":"pass","subtest":"TestRequireAuthenticationOAuthClientSession/Regular_session_token_is_allowed","unit":"internal/api","variant":"orioledb"}
 {"duration_ms":0,"name":"TestExtractBearerTokenCaseInsensitive","result":"pass","subtest":null,"unit":"internal/api","variant":"orioledb"}
+{"duration_ms":null,"name":"TestExtractBearerTokenCaseInsensitive/***","result":"pass","subtest":"***","unit":"internal/api","variant":"orioledb"}
 {"duration_ms":0,"name":"TestExtractBearerTokenCaseInsensitive/bearer","result":"pass","subtest":"bearer","unit":"internal/api","variant":"orioledb"}
 {"duration_ms":0,"name":"TestExtractBearerTokenCaseInsensitive/BEARER","result":"pass","subtest":"BEARER","unit":"internal/api","variant":"orioledb"}
 {"duration_ms":0,"name":"TestExtractBearerTokenCaseInsensitive/bEaReR","result":"pass","subtest":"bEaReR","unit":"internal/api","variant":"orioledb"}
