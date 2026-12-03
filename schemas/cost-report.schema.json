@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "criba cost report (criba-cost/1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "snapshot_sha256", "per_test", "totals"],
+  "properties": {
+    "format": {"const": "criba-cost/1"},
+    "snapshot_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "per_test": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo", "unit", "name", "subtest", "variant", "retries", "reruns", "attributed_ms"],
+        "properties": {
+          "repo": {"type": "string", "pattern": "^[^/]+/[^/]+$"},
+          "unit": {"type": "string"},
+          "name": {"type": "string"},
+          "subtest": {"type": ["string", "null"]},
+          "variant": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+          "retries": {"type": "integer", "minimum": 0},
+          "reruns": {"type": "integer", "minimum": 0},
+          "attributed_ms": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retries", "reruns", "attributed_ms", "attributed_minutes"],
+      "properties": {
+        "retries": {"type": "integer", "minimum": 0},
+        "reruns": {"type": "integer", "minimum": 0},
+        "attributed_ms": {"type": "integer", "minimum": 0},
+        "attributed_minutes": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}

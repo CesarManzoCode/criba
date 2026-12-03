@@ -9,11 +9,18 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Comando `detect`: escribe `flaky-report.json` (`criba-flaky/1`) con las identidades intermitentes y su evidencia `retry_pass`, `rerun_pass` o `same_commit`, tomada solo de jobs utilizables; cada evidencia cita las observaciones `pass` y `fail` que la sostienen. Acepta como `--normalized` la carpeta `normalized/` o la que la contiene.
 - Esquema `schemas/flaky-report.schema.json` (JSON Schema 2020-12, todos los objetos cerrados).
 - Verificadores sin dependencias: `verify/jsonschema_lite.py` (subconjunto de C6), `verify/validate_schema.py` y `verify/check_seeded.py` (C5: compara lo marcado con `seeded.json`).
+- Comando `cost`: escribe `cost-report.json` (`criba-cost/1`) con los reintentos internos, las re-ejecuciones y los milisegundos atribuibles a cada prueba intermitente y en total, con el reparto exacto de §14 (`C // k` y 1 ms más a las primeras `C % k` identidades en orden). Esquema `schemas/cost-report.schema.json`.
+- `verify/check_evidence.py` (C7): comprueba cada evidencia de `flaky-report.json` contra `results.jsonl` y `jobs.jsonl` sin usar el código del detector, e imprime las evidencias falsas y las pruebas marcadas sin evidencia.
+- `verify/recompute_cost.py` (C12): recalcula el costo de forma independiente y lo compara exacto, por prueba y en totales.
 
 ### Decisiones
 - En cada entrada de `flaky`, `commits` es el número de `tested_sha` distintos con evidencia, y `fail_count` y `pass_count` cuentan todas las observaciones `fail` y `pass` de la identidad en jobs utilizables.
 - Un `pass` en un intento anterior seguido de un `fail` en un intento posterior de la misma ejecución cuenta como `same_commit` (no es `rerun_pass`, pero sí es inversión en el mismo commit).
 - `jsonschema_lite` rechaza el esquema si usa una palabra clave fuera del subconjunto, en vez de ignorarla.
+- El costo cuenta los resultados de todos los jobs, tengan o no banderas: mide tiempo gastado por CI, no observaciones. Los jobs arrastrados no suman tiempo ni cuentan como reintento; un `duration_ms` nulo suma 0.
+- Un reintento o una re-ejecución sin identidades fallidas (por ejemplo, el intento anterior no tiene ningún `fail`) no reparte costo y no se cuenta.
+- `per_test` del costo lista todas las identidades del informe de intermitencia, también las de costo 0.
+- `check_evidence.py` cuenta una prueba como marcada sin evidencia si sus evidencias válidas cubren menos `tested_sha` distintos que `params.min_distinct_commits`.
 
 ## [Sin publicar] — K1: ingesta
 

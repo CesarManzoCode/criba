@@ -5,6 +5,7 @@ implemented yet), 77 when `download` has no token or no network.
 """
 
 import argparse
+import json
 import lzma
 import os
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from criba import snapshot as snap
 from criba.config import ConfigError, load_config
+from criba.cost import CostError, cost
 from criba.detect import DetectError, detect
 from criba.download import download, parse_time
 from criba.freeze import freeze
@@ -64,7 +66,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--selections", required=True)
     p.add_argument("--out", required=True)
 
-    p = sub.add_parser("cost")
+    p = sub.add_parser("cost", help="write cost-report.json")
     p.add_argument("--normalized", required=True)
     p.add_argument("--flaky", required=True)
     p.add_argument("--out", required=True)
@@ -197,6 +199,18 @@ def _cmd_detect(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _cmd_cost(args, stdout, stderr) -> int:
+    try:
+        flaky = json.loads(Path(args.flaky).read_text(encoding="utf-8"))
+        report = cost(args.normalized, flaky)
+        snap.write_json(Path(args.out), report)
+    except (CostError, OSError, KeyError, TypeError, AttributeError, json.JSONDecodeError) as e:
+        print(f"criba: cost: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json(report["totals"]))
+    return EXIT_OK
+
+
 def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> int:
     """Entry point. `env` and `transport` are injectable for tests."""
     env = os.environ if env is None else env
@@ -217,5 +231,7 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_normalize(args, stdout, stderr)
     if args.command == "detect":
         return _cmd_detect(args, stdout, stderr)
+    if args.command == "cost":
+        return _cmd_cost(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
     return EXIT_USAGE
