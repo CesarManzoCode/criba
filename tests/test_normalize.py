@@ -12,6 +12,7 @@ from criba import snapshot as snap
 from criba.freeze import freeze, reduce_log
 from criba.normalize import FILES, normalize
 from criba.parse_exunit import parse_exunit_log
+from criba.parse_go import parse_go_log
 
 ROOT = Path(__file__).resolve().parent.parent
 GO = ROOT / "fixtures" / "go"
@@ -323,6 +324,20 @@ class NormalizeTest(unittest.TestCase):
         got = [r for r in self.results if r["job_id"] == 901]
         fields = ("name", "subtest", "variant", "result", "duration_ms", "unit")
         self.assertEqual([{f: r[f] for f in fields} for r in got], [{f: g[f] for f in fields} for g in golden])
+
+    def test_go_packages(self):
+        packages = _read_jsonl(self.out / "packages.jsonl")
+        keys = [(p["repo"], p["run_id"], p["run_attempt"], p["job_id"], p["log_line"]) for p in packages]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual({p["repo"] for p in packages}, {AUTH})
+        # A carried over job has no log, so it has no package lines.
+        self.assertNotIn(2001, {p["job_id"] for p in packages})
+        parsed = parse_go_log(reduce_log(_log(GO, "133354826021")), "orioledb", "github.com/supabase/auth").packages
+        self.assertTrue(parsed)
+        self.assertEqual(
+            [p for p in packages if p["job_id"] == 901],
+            [dict(p, job_id=901, repo=AUTH, run_attempt=1, run_id=90) for p in parsed],
+        )
 
     def test_inferred_pass_between_jobs(self):
         failed = [g for g in _read_jsonl(EXUNIT / "141613741501.golden.jsonl") if g["result"] == "fail"]

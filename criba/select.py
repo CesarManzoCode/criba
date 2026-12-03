@@ -8,7 +8,10 @@ with `completed_at < t`:
    `test_glob`; ExUnit: the files matching it) ∪ units seen in results of
    jobs with `completed_at < t` (whatever their flags; `?` and null are not
    units) ∪ units of the test files the change adds or modifies (every
-   status but `removed`).
+   status but `removed`). A pass inferred between ExUnit jobs (`inferred`
+   with `retry_attempt` 1) gives no unit: normalization copies its unit
+   from a failing job of the same commit, which may finish after `t`; when
+   that job finished before `t`, its own result already gives the unit.
 2. `run_all:<glob>` / `run_all:files_truncated`: every unit of the universe.
 3. Go: each changed `.go` file in directory `d` selects `d` if it is a unit
    (`changed_package`); a changed non-test `.go` file also selects every
@@ -20,7 +23,9 @@ with `completed_at < t`:
 5. `cofailure:<file>`: each unit with an identity that failed without a
    pass in the same `tested_sha` and variant, counting only usable jobs
    with `completed_at < t`, in an earlier change (`t' < t`) that shares the
-   changed file with this one.
+   changed file with this one. A pass inferred between ExUnit jobs counts
+   only if a job of its commit, variant and partition that finished before
+   `t` fails the identity, so a later failing job cannot add it.
 
 Renamed files are read under both `filename` and `previous_filename` for
 `run_all` and the structural rules; co-failure compares `filename` only.
@@ -56,10 +61,15 @@ class PastJob:
 
     completed_at: datetime
     units: frozenset
-    # `(tested_sha, variant, unit, name, subtest)` with a `fail` / a `pass`;
-    # empty for unusable jobs.
+    # `(tested_sha, variant, unit, name, subtest)` with a `fail` / a `pass`
+    # read in the job's own log; empty for unusable jobs.
     fails: frozenset
     passes: frozenset
+    # Same keys with a pass inferred from another job of the same commit,
+    # variant and partition (§8.2); it counts only while a job of that trio
+    # that finished before `t` fails the identity.
+    inferred: frozenset = frozenset()
+    partition: int | None = None
 
 
 @dataclass(frozen=True)
@@ -201,6 +211,9 @@ def select_change(change: dict, t: datetime, cfg: RepoConfig, tree: dict | None,
     for job in past.jobs:
         fails |= job.fails
         passes |= job.passes
+    trio_fails = {(job.partition, key) for job in past.jobs for key in job.fails}
+    for job in past.jobs:
+        passes.update(key for key in job.inferred if (job.partition, key) in trio_fails)
     failed_units: dict[str, set[str]] = {}
     for key in fails - passes:
         tested_sha, _variant, unit, _name, _subtest = key
@@ -232,6 +245,10 @@ def _read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
+def _inferred_between_jobs(r: dict) -> bool:
+    return bool(r.get("inferred")) and r.get("retry_attempt") == 1
+
+
 def _past_jobs(jobs: list[dict], results: list[dict]) -> dict[str, list[PastJob]]:
     """Finished jobs of each repository, sorted by `completed_at`."""
     by_job: dict[tuple, list[dict]] = {}
@@ -243,20 +260,22 @@ def _past_jobs(jobs: list[dict], results: list[dict]) -> dict[str, list[PastJob]
             continue
         rows = by_job.get((j["repo"], j["job_id"]), [])
         usable = not UNUSABLE.intersection(j["flags"])
-        fails, passes = set(), set()
+        fails, passes, inferred = set(), set(), set()
         if usable:
             for r in rows:
                 key = (r["tested_sha"], r["variant"], r["unit"], r["name"], r["subtest"])
                 if r["result"] == "fail":
                     fails.add(key)
                 elif r["result"] == "pass":
-                    passes.add(key)
+                    (inferred if _inferred_between_jobs(r) else passes).add(key)
         out.setdefault(j["repo"], []).append(
             PastJob(
                 completed_at=parse_time(j["completed_at"]),
-                units=frozenset(r["unit"] for r in rows) - NOT_UNITS,
+                units=frozenset(r["unit"] for r in rows if not _inferred_between_jobs(r)) - NOT_UNITS,
                 fails=frozenset(fails),
                 passes=frozenset(passes),
+                inferred=frozenset(inferred),
+                partition=j.get("partition"),
             )
         )
     for repo_jobs in out.values():

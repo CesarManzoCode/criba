@@ -14,6 +14,10 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - `verify/recompute_cost.py` (C12): recalcula el costo de forma independiente y lo compara exacto, por prueba y en totales.
 - Comando `select`: escribe `selections.jsonl` con, para cada cambio en orden de `t`, el universo de unidades de prueba y las elegidas con sus razones (`run_all:<glob>`, `run_all:files_truncated`, `changed_package`, `imports:<dir>`, `changed_test_file`, `mirror:<archivo>`, `references:<Módulo>`, `cofailure:<archivo>`), usando solo los archivos cambiados, el índice de referencia y los jobs terminados antes de `t`. La función que decide un cambio rechaza cualquier dato posterior a `t`.
 - `verify/check_selection.py` (C9): comprueba cada selección contra el modelo normalizado y `criba.toml` sin usar el código de criba, e imprime los cambios que incumplen alguna regla.
+- `normalize` escribe además `packages.jsonl`: cada línea de paquete de Go de cada job, con su unidad, resultado, duración y línea del log.
+- Comando `replay`: escribe `replay-report.json` (`criba-replay/1`) con el conjunto de reproducción, los cambios excluidos por motivo, la línea base y el ahorro en milisegundos enteros del intento 1 de la ejecución más antigua de cada cambio (Go por paquete; ExUnit por variante con división entera), las fallas reales y las escapadas, y los totales y `by_repo`. Esquema `schemas/replay-report.schema.json`.
+- `verify/recompute_replay.py` (C10): recalcula los totales y `by_repo` desde `changes[]`, los compara exactos y comprueba los umbrales `saving_ratio >= 0.20` y `escape_rate <= 0.10`; imprime cada diferencia y cada umbral incumplido.
+- `verify/check_no_leak.py` (C11): trunca la instantánea en los cuartiles 1, 2 y 3 de `t`, corre `normalize` y `select` sobre la completa y la truncada y compara las selecciones de los cambios anteriores a cada instante.
 
 ### Decisiones
 - En cada entrada de `flaky`, `commits` es el número de `tested_sha` distintos con evidencia, y `fail_count` y `pass_count` cuentan todas las observaciones `fail` y `pass` de la identidad en jobs utilizables.
@@ -26,6 +30,11 @@ Cambios y decisiones de criba por versión, en términos del producto.
 - Un reintento o una re-ejecución sin identidades fallidas (por ejemplo, el intento anterior no tiene ningún `fail`) no reparte costo y no se cuenta.
 - `per_test` del costo lista todas las identidades del informe de intermitencia, también las de costo 0.
 - `check_evidence.py` cuenta una prueba como marcada sin evidencia si sus evidencias válidas cubren menos `tested_sha` distintos que `params.min_distinct_commits`.
+- Un aprobado inferido entre jobs de ExUnit no aporta su unidad al universo de la selección y solo cuenta como `pass` para la co-falla si un job de su mismo commit, variante y partición terminado antes de `t` falla esa prueba. `normalize` lo infiere con todos los jobs, también los posteriores a `t`; sin esta regla la selección veía datos del futuro.
+- Un cambio entra en la reproducción si el intento 1 de su ejecución más antigua (por `created_at` y luego `run_id`) tiene jobs de prueba, todos de su `tested_sha`, al menos uno por cada variante en la que corrió el cambio, todos utilizables y con su tiempo (líneas de paquete en Go, `finished_ms` en ExUnit). Si no, se cuenta bajo el primer motivo que aplica: `no_first_attempt`, `mixed_commits`, `missing_variant`, la bandera del job (`cancelled`, `carried_over`, `no_log`, `no_test_results`, `truncated`, `mass_failure`, en ese orden) o `no_duration`.
+- En Go se ahorra la duración de todo paquete no elegido, esté o no en el universo. En ExUnit, con universo vacío el ahorro es 0. `saving_ratio` también vale 0 si la línea base es 0.
+- `by_repo` lista solo los repositorios con algún cambio reproducido.
+- `recompute_replay.py` rechaza además un cambio con `saved_ms` mayor que `baseline_ms` o con un escape que no está entre sus fallas reales.
 
 ## [Sin publicar] — K1: ingesta
 

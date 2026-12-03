@@ -245,6 +245,43 @@ class SelectTest(unittest.TestCase):
         # The first change has no finished job before it.
         self.assertEqual(reasons(rows[a]), {"internal/api": ["changed_package"]})
 
+    def test_passes_inferred_from_a_later_job_are_not_seen(self):
+        # Normalization infers passes in an ExUnit job from a failing job of
+        # the same commit, variant and partition, whenever that job ran. A
+        # later failing job must not lend its unit or its pass to the past.
+        a, c, d = sha("a"), sha("c"), sha("d")
+        x, y = "Realtime.NewTest test x", "Realtime.OtherTest test y"
+        new_unit, other_unit = "test/realtime/new_test.exs", "test/realtime/other_test.exs"
+        j1 = done(job(RT, 1, 1, 11, "pg15", a, partition=1), "2026-11-03T11:00:00Z")
+        k_other = done(job(RT, 1, 1, 12, "pg15", a, partition=2), "2026-11-03T11:00:00Z")
+        k_late = done(job(RT, 2, 1, 21, "pg15", a, partition=1), "2026-11-03T13:00:00Z")
+        results = [
+            result(j1, x, "pass", 7, unit=new_unit, inferred=True),
+            result(j1, y, "pass", 7, unit=other_unit, inferred=True),
+            result(k_other, x, "fail", 3, unit=new_unit),
+            result(k_late, x, "fail", 3, unit=new_unit),
+            result(k_late, y, "fail", 4, unit=other_unit),
+        ]
+        changes = [
+            change(RT, a, "2026-11-03T10:00:00Z", ["README.md"]),
+            change(RT, c, "2026-11-03T12:00:00Z", ["README.md"]),
+            change(RT, d, "2026-11-03T14:00:00Z", ["README.md"]),
+        ]
+        rows = self.run_select(changes, [j1, k_other, k_late], results)
+
+        at_c = rows[c]
+        # `other_test.exs` is only known through the job finished at 13:00.
+        self.assertNotIn(other_unit, at_c["universe"])
+        # Before 13:00 no job of partition 1 fails x, so the pass inferred in
+        # j1 does not count and x is a failure of change a.
+        self.assertEqual(reasons(at_c), {new_unit: ["cofailure:README.md"]})
+
+        at_d = rows[d]
+        self.assertIn(other_unit, at_d["universe"])
+        # Now the job of partition 1 that fails x and y finished: j1's
+        # inferred passes count and neither is a failure of change a.
+        self.assertEqual(reasons(at_d), {})
+
     def test_select_change_refuses_the_future(self):
         cfg = load_config()[AUTH]
         t = parse_time("2026-11-03T10:00:00Z")

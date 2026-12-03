@@ -21,6 +21,7 @@ from criba.github import Client, GitHubError, NetworkError
 from criba.normalize import NormalizeError, normalize
 from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
+from criba.replay import ReplayError, replay
 from criba.select import SelectError, select
 
 EXIT_OK = 0
@@ -61,7 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--normalized", required=True)
     p.add_argument("--out", required=True)
 
-    p = sub.add_parser("replay")
+    p = sub.add_parser("replay", help="write replay-report.json")
     p.add_argument("--normalized", required=True)
     p.add_argument("--flaky", required=True)
     p.add_argument("--selections", required=True)
@@ -214,6 +215,27 @@ def _cmd_select(args, stdout, stderr) -> int:
     return EXIT_OK
 
 
+def _read_jsonl(path: Path) -> list[dict]:
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def _cmd_replay(args, stdout, stderr) -> int:
+    try:
+        flaky = json.loads(Path(args.flaky).read_text(encoding="utf-8"))
+        selections = _read_jsonl(Path(args.selections))
+        report = replay(args.normalized, flaky, selections)
+        snap.write_json(Path(args.out), report)
+    except ConfigError as e:
+        print(f"criba: {e}", file=stderr)
+        return EXIT_ERROR
+    except (ReplayError, OSError, KeyError, TypeError, AttributeError, ValueError) as e:
+        print(f"criba: replay: {e}", file=stderr)
+        return EXIT_ERROR
+    stdout.write(snap.dumps_json(report["totals"]))
+    return EXIT_OK
+
+
 def _cmd_cost(args, stdout, stderr) -> int:
     try:
         flaky = json.loads(Path(args.flaky).read_text(encoding="utf-8"))
@@ -248,6 +270,8 @@ def main(argv=None, *, env=None, transport=None, stdout=None, stderr=None) -> in
         return _cmd_detect(args, stdout, stderr)
     if args.command == "select":
         return _cmd_select(args, stdout, stderr)
+    if args.command == "replay":
+        return _cmd_replay(args, stdout, stderr)
     if args.command == "cost":
         return _cmd_cost(args, stdout, stderr)
     print(f"criba: {args.command}: not implemented", file=stderr)
