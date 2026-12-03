@@ -199,3 +199,26 @@ Resultado: 2, 2, 1 y 0 registros.
 python3 verify/compare_golden.py go
 python3 verify/compare_golden.py exunit
 ```
+
+## `synthetic/`: historial sintético con verdad sembrada (C5)
+
+`synthetic/generate.py` escribe `synthetic/snapshot/` (formato `criba-snapshot/1`, con `criba.snapshot`) y `synthetic/seeded.json`. No usa azar ni reloj: los SHA son SHA-1 de etiquetas fijas, los ids son contadores y las horas salen de una base fija. Para regenerar en el sitio:
+
+```sh
+python3 fixtures/synthetic/generate.py            # o: generate.py OUT, escribe OUT/snapshot y OUT/seeded.json
+```
+
+Cubre `supabase/auth` (jobs `Test / Postgres|OrioleDB|Multigres`, logs de `go test -v`) y `supabase/realtime` (jobs `Tests (pg15|pg17|orioledb17 - Partition 1|2)`, logs de ExUnit con puntos, bloques `N) test`, resumen y reintento de `run_tests_with_retry.sh`), con líneas de `actions/checkout` (push y PR con commit de fusión), objetos `changes/` y `tree/`, un job que no es de prueba por ejecución y jobs arrastrados en las re-ejecuciones. Las particiones de ExUnit reparten los archivos de prueba ordenados en round-robin.
+
+Casos sembrados, cada uno en su propio commit probado:
+
+| categoría | auth (Go) | realtime (ExUnit) |
+| --- | --- | --- |
+| `flaky`, `same_commit` | `TestWatchNotify` y `TestWatchNotify/EndToEnd` en `orioledb`: dos ejecuciones del mismo commit de fusión, falla en la primera | `RealtimeChannelTest` "join with an expired token" con `Parameters: %{adapter: :gen_rpc}` en `pg17` |
+| `flaky`, `rerun_pass` | `TestTokenRefreshConcurrent` en `postgres`: el intento 2 de la ejecución pasa | `PresenceTest` "presence diff" en `pg15`: el reintento interno falla, el intento 2 pasa |
+| `flaky`, `retry_pass` | — | `GenRpcPubSubTest` "untagged broadcasts" en `orioledb17`: el reintento interno pasa |
+| `deterministic` | `TestFindUserByEmail` falla en las tres variantes y otra vez en la re-ejecución; `TestLoadGlobal` falla una vez por variante y no vuelve a correr en ese commit (no es intermitente) | `MessagesTest` "delete_old_messages" falla en las tres variantes, en el reintento y en la re-ejecución |
+| `variant_only` | `TestMFAVerify` solo en `multigres` (también en la re-ejecución) | `ConnectTest` "starts replication" solo en `orioledb17` |
+| `ignored` | 22 fallas de nivel superior de `internal/api` en `postgres` (`mass_failure`) y `TestHookTimeout` en un job `OrioleDB` cancelado; la re-ejecución pasa | 22 fallas en `pg15` partición 2 (`mass_failure`, el reintento pasa) y `PresenceTest` "track with metadata" en un job `pg17` cancelado; la re-ejecución pasa |
+
+Las identidades de `ignored` fallan solo en jobs no utilizables y aprueban después en el mismo commit y variante: si esos jobs contaran, serían intermitentes. La verdad de `seeded.json` está escrita a mano en el generador; no la calcula criba. `tests/test_synthetic.py` comprueba que regenerar da los mismos bytes y que cada identidad sembrada aparece en `results.jsonl` de `normalize`.

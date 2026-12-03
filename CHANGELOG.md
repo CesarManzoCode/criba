@@ -2,6 +2,11 @@
 
 Cambios y decisiones de criba por versión, en términos del producto.
 
+## [Sin publicar] — K2: análisis
+
+### Añadido
+- Historial sintético determinista `fixtures/synthetic/` (generador, instantánea versionada y `seeded.json`) con intermitentes por `same_commit`, `rerun_pass` y `retry_pass`, fallas deterministas, fallas de una sola variante y fallas de jobs cancelados o con falla masiva que no deben contar.
+
 ## [Sin publicar] — K1: ingesta
 
 ### Añadido
