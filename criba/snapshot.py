@@ -46,6 +46,50 @@ def write_json(path: Path, obj) -> None:
     write_atomic(Path(path), dumps_json(obj).encode("utf-8"))
 
 
+def write_jsonl(path: Path, rows) -> None:
+    """Like `write_atomic` for one `dumps_json` line per row, written as it
+    goes: the normalized results do not fit in memory a second time."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
+    try:
+        with tmp.open("w", encoding="utf-8", newline="") as f:
+            for row in rows:
+                f.write(dumps_json(row))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def interner():
+    """A function that returns one shared object per equal string or int.
+    The normalized model repeats the same repo, commit, unit, name and
+    field names on hundreds of thousands of rows; sharing them keeps every
+    step under the 1 GiB of CONTRACT §1."""
+    cache: dict = {}
+
+    def intern(value):
+        if type(value) is str or type(value) is int:
+            return cache.setdefault(value, value)
+        return value
+
+    return intern
+
+
+def intern_row(row: dict, intern) -> dict:
+    return {intern(k): intern(v) for k, v in row.items()}
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Rows of a JSONL file, with strings and ints shared (`interner`)."""
+    intern = interner()
+    with open(path, encoding="utf-8") as f:
+        return [intern_row(json.loads(line), intern) for line in f if line.strip()]
+
+
 def compress_log(text: bytes) -> bytes:
     return lzma.compress(text, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6)
 

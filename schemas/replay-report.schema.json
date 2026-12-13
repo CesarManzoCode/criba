@@ -1,0 +1,269 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "criba replay report (criba-replay/1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "snapshot_sha256",
+    "changes",
+    "excluded",
+    "totals",
+    "by_repo"
+  ],
+  "properties": {
+    "format": {
+      "const": "criba-replay/1"
+    },
+    "snapshot_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repo",
+          "tested_sha",
+          "t",
+          "baseline_ms",
+          "saved_ms",
+          "selected",
+          "universe",
+          "real_failures",
+          "escaped"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[^/]+/[^/]+$"
+          },
+          "tested_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "t": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "baseline_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "saved_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selected": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "universe": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "real_failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo",
+                "tested_sha",
+                "variant",
+                "unit",
+                "name",
+                "subtest"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[^/]+/[^/]+$"
+                },
+                "tested_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]+$"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "subtest": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "escaped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo",
+                "tested_sha",
+                "variant",
+                "unit",
+                "name",
+                "subtest"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[^/]+/[^/]+$"
+                },
+                "tested_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]+$"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "subtest": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "excluded": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changes",
+        "baseline_ms",
+        "saved_ms",
+        "saving_ratio",
+        "real_failures",
+        "escaped_failures",
+        "changes_with_real_failure",
+        "changes_with_escape",
+        "escape_rate"
+      ],
+      "properties": {
+        "changes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "baseline_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "saved_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "saving_ratio": {
+          "type": "number",
+          "minimum": 0
+        },
+        "real_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "escaped_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changes_with_real_failure": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changes_with_escape": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "escape_rate": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "by_repo": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "changes",
+          "baseline_ms",
+          "saved_ms",
+          "saving_ratio",
+          "real_failures",
+          "escaped_failures",
+          "changes_with_real_failure",
+          "changes_with_escape",
+          "escape_rate"
+        ],
+        "properties": {
+          "changes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "baseline_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "saved_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "saving_ratio": {
+            "type": "number",
+            "minimum": 0
+          },
+          "real_failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "escaped_failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changes_with_real_failure": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changes_with_escape": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "escape_rate": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

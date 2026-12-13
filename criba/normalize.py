@@ -19,6 +19,9 @@ jobs are test jobs and gives their variant and partition.
   in a usable job, every other usable job with the same `(repo, tested_sha,
   variant, partition)` whose attempt 1 has a summary and does not name the
   identity gets a `pass`, `retry_attempt` 1, `inferred`, at its summary line.
+- `packages.jsonl`: each Go package line (`ok`/`FAIL <pkg> <s>s`) of each
+  job with its unit, result, duration and line; the replay (§13) reads the
+  package durations from here.
 - A change is `(repo, tested_sha)` of the executed, not carried over test
   jobs; `t` is the earliest `created_at` of its runs and `event` that of the
   earliest run. Without a `changes/` object its files are unknown: `files`
@@ -37,7 +40,7 @@ from criba.freeze import reduce_log
 from criba.parse_exunit import parse_exunit_log
 from criba.parse_go import parse_go_log
 
-FILES = ("runs.jsonl", "jobs.jsonl", "results.jsonl", "changes.jsonl", "tree.json", "snapshot.json")
+FILES = ("runs.jsonl", "jobs.jsonl", "results.jsonl", "packages.jsonl", "changes.jsonl", "tree.json", "snapshot.json")
 
 # Flags that make a job not usable (§7); `retry_inconclusive` is not one.
 UNUSABLE = frozenset({"carried_over", "cancelled", "no_log", "no_test_results", "truncated", "mass_failure"})
@@ -105,6 +108,8 @@ class _Normalizer:
         self.runs: list[dict] = []
         self.jobs: list[dict] = []
         self.results: list[dict] = []
+        self.intern = snap.interner()  # results share their repeated strings
+        self.packages: list[dict] = []
         self.trees: dict[str, dict | None] = {}
         self.summary_lines: dict[tuple[str, int], int] = {}  # (repo, job_id) -> line
         self.change_jobs: list[dict] = []  # jobs that define changes
@@ -169,6 +174,10 @@ class _Normalizer:
         if text is not None:
             if cfg.language == "go":
                 parsed = parse_go_log(text, variant, cfg.go_module, partition)
+                for package in parsed.packages:
+                    self.packages.append(
+                        dict(package, job_id=job["id"], repo=cfg.name, run_attempt=run_attempt, run_id=run_id)
+                    )
             else:
                 parsed = parse_exunit_log(text, variant, partition, self.trees.get(cfg.name))
                 summary, retry_ms = parsed.summary, parsed.retry_ms
@@ -199,13 +208,16 @@ class _Normalizer:
         self.jobs.append(record)
         for r in records:
             self.results.append(
-                dict(
-                    r,
-                    job_id=job["id"],
-                    repo=cfg.name,
-                    run_attempt=run_attempt,
-                    run_id=run_id,
-                    tested_sha=change["tested_sha"],
+                snap.intern_row(
+                    dict(
+                        r,
+                        job_id=job["id"],
+                        repo=cfg.name,
+                        run_attempt=run_attempt,
+                        run_id=run_id,
+                        tested_sha=change["tested_sha"],
+                    ),
+                    self.intern,
                 )
             )
         if not carried and is_executed(job) and change["tested_sha"]:
@@ -245,23 +257,26 @@ class _Normalizer:
                     continue
                 for unit, name, subtest in sorted(failing - named.get(key, set()), key=_identity_order):
                     inferred.append(
-                        {
-                            "duration_ms": None,
-                            "inferred": True,
-                            "job_id": job["job_id"],
-                            "log_line": line,
-                            "name": name,
-                            "partition": job["partition"],
-                            "repo": job["repo"],
-                            "result": "pass",
-                            "retry_attempt": 1,
-                            "run_attempt": job["run_attempt"],
-                            "run_id": job["run_id"],
-                            "subtest": subtest,
-                            "tested_sha": job["tested_sha"],
-                            "unit": unit,
-                            "variant": job["variant"],
-                        }
+                        snap.intern_row(
+                            {
+                                "duration_ms": None,
+                                "inferred": True,
+                                "job_id": job["job_id"],
+                                "log_line": line,
+                                "name": name,
+                                "partition": job["partition"],
+                                "repo": job["repo"],
+                                "result": "pass",
+                                "retry_attempt": 1,
+                                "run_attempt": job["run_attempt"],
+                                "run_id": job["run_id"],
+                                "subtest": subtest,
+                                "tested_sha": job["tested_sha"],
+                                "unit": unit,
+                                "variant": job["variant"],
+                            },
+                            self.intern,
+                        )
                     )
         self.results.extend(inferred)
 
@@ -310,10 +325,6 @@ class _Normalizer:
         return out
 
 
-def _jsonl(rows: list[dict]) -> bytes:
-    return "".join(snap.dumps_json(r) for r in rows).encode("utf-8")
-
-
 def normalize(snapshot_dir: Path | str, out_dir: Path | str, config: dict[str, RepoConfig] | None = None) -> dict:
     """Write the normalized model of the snapshot in `snapshot_dir` into
     `out_dir` (the `normalized/` folder itself). Returns the line count of
@@ -335,17 +346,20 @@ def normalize(snapshot_dir: Path | str, out_dir: Path | str, config: dict[str, R
     norm.runs.sort(key=lambda r: (r["repo"], r["run_id"], r["run_attempt"]))
     norm.jobs.sort(key=lambda j: (j["repo"], j["run_id"], j["run_attempt"], j["job_id"]))
     norm.results.sort(key=_result_order)
+    norm.packages.sort(key=lambda p: (p["repo"], p["run_id"], p["run_attempt"], p["job_id"], p["log_line"]))
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    snap.write_atomic(out_dir / "runs.jsonl", _jsonl(norm.runs))
-    snap.write_atomic(out_dir / "jobs.jsonl", _jsonl(norm.jobs))
-    snap.write_atomic(out_dir / "results.jsonl", _jsonl(norm.results))
-    snap.write_atomic(out_dir / "changes.jsonl", _jsonl(changes))
+    snap.write_jsonl(out_dir / "runs.jsonl", norm.runs)
+    snap.write_jsonl(out_dir / "jobs.jsonl", norm.jobs)
+    snap.write_jsonl(out_dir / "results.jsonl", norm.results)
+    snap.write_jsonl(out_dir / "packages.jsonl", norm.packages)
+    snap.write_jsonl(out_dir / "changes.jsonl", changes)
     snap.write_json(out_dir / "tree.json", norm.trees)
     snap.write_json(out_dir / "snapshot.json", {"manifest_sha256": snap.sha256_bytes(manifest_bytes)})
     return {
         "changes": len(changes),
         "jobs": len(norm.jobs),
+        "packages": len(norm.packages),
         "results": len(norm.results),
         "runs": len(norm.runs),
     }
