@@ -88,7 +88,9 @@ DIR/objects/<owner>__<name>/changes/<tested_sha>.json        # archivos cambiado
 DIR/objects/<owner>__<name>/tree/<ref_sha>.json              # índice del árbol de referencia
 ```
 
-`manifest.json`: `{"format": "criba-snapshot/1", "repos": [{"name", "since", "until", "ref_sha"}], "objects": [{"key", "kind", "repo", "path", "sha256", "bytes", "source", "slim"}], "last_download": {"new": N, "present": M}}`. `key` es la ruta relativa; `kind` es `run`, `jobs`, `log`, `changes` o `tree` según la carpeta; `sha256` y `bytes` son los del archivo guardado; `source` es la URL de la API; `slim` es `true` solo en logs reducidos, que además llevan `source_sha256` del log completo. Los objetos son inmutables: una segunda descarga de la misma ventana no vuelve a pedir ningún objeto cuya `key` ya está en el manifiesto y deja `last_download.new == 0`. Los listados de ejecuciones se vuelven a pedir siempre (no son objetos).
+`manifest.json`: `{"format": "criba-snapshot/1", "repos": [{"name", "since", "until", "ref_sha"}], "objects": [{"key", "kind", "repo", "path", "sha256", "bytes", "source", "slim"}], "last_download": {"new": N, "present": M}}`. `key` es la ruta relativa; `kind` es `run`, `jobs`, `log`, `changes` o `tree` según la carpeta; `sha256` y `bytes` son los del archivo guardado; `source` es la URL de la API; `slim` es `true` solo en logs y listas de jobs reducidos (§5.4), que además llevan `source_sha256` del objeto completo. Los objetos son inmutables: una segunda descarga de la misma ventana no vuelve a pedir ningún objeto cuya `key` ya está en el manifiesto y deja `last_download.new == 0`. Los listados de ejecuciones, el repositorio y el commit de referencia se vuelven a pedir siempre (no son objetos).
+
+`changes/<tested_sha>.json`: `{"tested_sha", "head_sha", "base_sha", "files": [{"filename", "previous_filename", "status"}], "files_truncated"}`, con `files` ordenados por `filename`. Si la API responde 404 o 422 al pedir los archivos, el cambio queda sin objeto y se avisa por stderr.
 
 ### 5.3 Índice del árbol de referencia [diseño]
 
@@ -96,7 +98,7 @@ DIR/objects/<owner>__<name>/tree/<ref_sha>.json              # índice del árbo
 
 ### 5.4 Instantánea reducida y snapshot real congelada [diseño]
 
-`freeze` copia todos los objetos salvo los logs, que reduce a las líneas que casan con alguno de estos patrones (tras quitar el prefijo de marca de tiempo `^\S+Z `), conservándolas byte a byte y en orden: líneas de resultado de Go (`--- PASS|FAIL|SKIP:` con cualquier sangría, `ok `, `FAIL`, `PASS`, `?   ` de paquete, `panic:`), líneas de ExUnit (`N) ` de cabecera de falla y las dos líneas siguientes, `Parameters:`, `Finished in`, resumen `... tests, N failures`, `Running ExUnit`, `There are no tests to run`, `Retry passed`), y líneas de workflow (`##[group]Run `, `##[error]`, `##[warning]`, `HEAD is now at`, `[command]... git log -1 --format=%H` y la línea siguiente). El parser da el mismo resultado sobre el log completo y el reducido (lo prueba un test).
+`freeze` copia todos los objetos salvo las listas de jobs, de las que quita el campo `steps` de cada job (criba no lo lee), y los logs, que reduce a las líneas que casan con alguno de estos patrones (tras quitar el prefijo de marca de tiempo `^\S+Z `), conservándolas byte a byte y en orden: líneas de resultado de Go (`--- PASS|FAIL|SKIP:` con cualquier sangría, `ok `, `FAIL`, `PASS`, `?   ` de paquete, `panic:`), líneas de ExUnit (`N) ` de cabecera de falla y las dos líneas siguientes, `Parameters:`, `Finished in`, resumen `... tests, N failures`, `Running ExUnit`, `There are no tests to run`, `retrying only the failed tests`, `Retry passed`, `Retry also failed`, `Retry selected no tests`), y líneas de workflow (`##[group]Run `, `##[error]`, `##[warning]`, `HEAD is now at`, `[command]... git log -1 --format=%H` y la línea siguiente). El parser da el mismo resultado sobre el log completo y el reducido (lo prueba un test). `source_sha256` es el `sha256` del objeto completo en el manifiesto de origen; un objeto ya reducido se copia tal cual. Quitar `steps` es lo que deja `snapshots/real/` bajo el tope: con las listas de jobs completas pesaba 32 738 936 bytes en archivos, y sin `steps`, 21 551 209 [hecho].
 
 `snapshots/real/` es la instantánea reducida de:
 - `supabase/auth`, `test.yml`, ventana `[2026-11-02T00:00:00Z, 2026-11-30T00:00:00Z)` (114 ejecuciones con jobs, 18 fallidas, 8 re-ejecutadas [hecho]);
@@ -116,8 +118,8 @@ Tamaño máximo en disco de `snapshots/real/`: 30 MiB.
 
 - `runs.jsonl`: `repo, run_id, run_attempt, event, head_sha, head_branch, created_at, run_started_at, conclusion`. Orden: `repo, run_id, run_attempt`.
 - `jobs.jsonl`: `repo, run_id, run_attempt, job_id, name, variant, partition (int o null), conclusion, started_at, completed_at, duration_ms, tested_sha, head_sha, base_sha, flags, summary, retry_ms`. `summary` (ExUnit) = `{tests, failures, excluded, doctests, finished_ms}` del intento 1; `retry_ms` = milisegundos entre la marca de tiempo de la línea `retrying only the failed tests` y la de la siguiente línea `Retry passed`, `Retry also failed` o `Retry selected no tests` (null si no hubo reintento). `flags` ⊆ `carried_over`, `cancelled`, `no_log`, `no_test_results`, `truncated`, `mass_failure`, `retry_inconclusive`. Orden: `repo, run_id, run_attempt, job_id`.
-- `results.jsonl`: `repo, run_id, run_attempt, job_id, variant, partition, tested_sha, unit, name, subtest, result (pass|fail|skip), duration_ms (int o null), retry_attempt (1|2), inferred (bool), log_line (int, 1-based sobre el log guardado)`. Orden: `repo, run_id, run_attempt, job_id, log_line, name`.
-- `changes.jsonl`: `repo, tested_sha, head_sha, base_sha, event, t, run_ids, files, files_truncated`. Orden: `t, repo, tested_sha`.
+- `results.jsonl`: `repo, run_id, run_attempt, job_id, variant, partition, tested_sha, unit, name, subtest, result (pass|fail|skip), duration_ms (int o null), retry_attempt (1|2), inferred (bool), log_line (int, 1-based sobre el log reducido por §5.4, que es el log guardado de una instantánea congelada)`. Orden: `repo, run_id, run_attempt, job_id, log_line, name`. `normalize` parsea siempre la forma reducida del log, así una instantánea completa y su versión de `freeze` dan el mismo modelo.
+- `changes.jsonl`: `repo, tested_sha, head_sha, base_sha, event, t, run_ids, files, files_truncated`. Orden: `t, repo, tested_sha`. Un cambio sin objeto `changes/` tiene archivos desconocidos: `files` vacío y `files_truncated: true`.
 - `tree.json`: índices de referencia por repo (§5.3).
 - `snapshot.json`: `{"manifest_sha256"}`, el SHA-256 de `manifest.json` de la instantánea de entrada; los informes lo copian como `snapshot_sha256`.
 
@@ -127,7 +129,7 @@ Un **job utilizable** es uno sin `carried_over`, `cancelled`, `no_log`, `no_test
 
 ### 8.1 Go (`go test -v`) [hecho: formato observado en logs reales]
 
-- Línea de resultado: `^(\s*)--- (PASS|FAIL|SKIP): (\S+) \((\d+\.\d+)s\)$` tras quitar la marca de tiempo. `name` = nombre completo (`TestWatchNotify/EndToEnd`), `subtest` = lo que sigue a la primera `/` o null, `duration_ms` = segundos × 1000 redondeado.
+- Línea de resultado: `^(\s*)--- (PASS|FAIL|SKIP): (\S+)(?: \((\d+\.\d+)s\))?$` tras quitar la marca de tiempo. `name` = nombre completo (`TestWatchNotify/EndToEnd`), `subtest` = lo que sigue a la primera `/` o null, `duration_ms` = segundos × 1000 redondeado, o null si la línea no trae duración: GitHub enmascara como secreto el final de `--- PASS: TestExtractBearerTokenCaseInsensitive/***` en los logs de auth [hecho: 333 de los 345 logs de auth de `snapshots/real/` y los tres logs de `fixtures/go/` con pruebas]; esa línea es un resultado con el nombre tal como se imprime.
 - Con `-p 1` los paquetes corren en serie: los resultados pendientes pertenecen al paquete de la siguiente línea `ok  \t<pkg>\t<dur>s` o `FAIL\t<pkg>\t<dur>s`. `unit` = ruta del paquete sin el prefijo `go_module/` (`.` para la raíz). Duración del paquete = la de esa línea.
 - Resultados sin línea de paquete al final del log: se descartan y el job lleva `truncated`.
 - Job sin ninguna línea de resultado: `no_test_results`.
@@ -247,7 +249,7 @@ Decisión: `supabase/auth` (`test.yml`) y `supabase/realtime` (`tests.yml`); ins
 Razón: entre sep y nov la API dio 720 ejecuciones de auth (197 fallidas, 16 re-ejecutadas) y más de 1000 de realtime (155 fallidas, 123 re-ejecutadas), con fallas reales en logs; realtime cuesta unas 25 solicitudes por ejecución, y 7 días caben en una hora de cuota.
 
 **D5. Tamaño y contenido de la instantánea versionada.**
-Decisión: instantánea reducida por `freeze` (§5.4), xz, máximo 30 MiB.
+Decisión: instantánea reducida por `freeze` (§5.4: logs reducidos en xz y listas de jobs sin `steps`), máximo 30 MiB.
 Razón: un log de Go completo pesa ~950 KB (96 KB en xz) y reducido ~33 KB en xz; los logs completos de la ventana pasarían de 40 MB.
 
 **D6. Mapeo cambio-prueba.**

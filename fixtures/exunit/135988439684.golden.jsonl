@@ -1,0 +1,2 @@
+{"inferred":false,"name":"Realtime.PresenceTest test the notify latency metric of a sampled presence_diff has no observation for the leave of an untrack in shadow mode","partition":1,"result":"fail","retry_attempt":1,"subtest":null,"unit":"test/realtime/presence_test.exs","variant":"pg15"}
+{"inferred":false,"name":"Realtime.PresenceTest test the notify latency metric of a sampled presence_diff has no observation for the leave of an untrack in shadow mode","partition":1,"result":"fail","retry_attempt":2,"subtest":null,"unit":"test/realtime/presence_test.exs","variant":"pg15"}
